@@ -112,7 +112,9 @@ create table if not exists public.mst_plan (
   amount           integer not null check (amount >= 0),          -- paise (INR minor unit)
   currency         text not null default 'INR' check (char_length(currency) = 3),
   usage_limit      integer check (usage_limit is null or usage_limit >= 0),
-  provider_plan_id text unique,                                   -- ER-DEVIATION: Razorpay plan_xxx (needed for autopay)
+  provider_plan_id text unique,                                   -- Legacy provider Plan ID; mode checked before use
+  provider_plan_id_test text,
+  provider_plan_id_live text,
   start_date       date,
   end_date         date,
   expiry_date      date,
@@ -299,6 +301,12 @@ create index if not exists orders_coupon_id_idx          on public.orders (coupo
 create index if not exists order_items_order_id_idx      on public.order_items (order_id);
 create index if not exists order_items_plan_id_idx       on public.order_items (plan_id);
 create index if not exists mst_plan_product_id_idx       on public.mst_plan (product_id);
+create unique index if not exists mst_plan_provider_plan_test_uk
+  on public.mst_plan (provider_plan_id_test)
+  where provider_plan_id_test is not null;
+create unique index if not exists mst_plan_provider_plan_live_uk
+  on public.mst_plan (provider_plan_id_live)
+  where provider_plan_id_live is not null;
 create index if not exists subscriptions_user_id_idx     on public.subscriptions (user_id);
 create index if not exists subscriptions_product_id_idx  on public.subscriptions (product_id);
 create index if not exists subscriptions_plan_id_idx     on public.subscriptions (plan_id);

@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS public.mst_plan (
   currency         TEXT NOT NULL DEFAULT 'INR' CHECK (char_length(currency) = 3),
   usage_limit      INTEGER CHECK (usage_limit IS NULL OR usage_limit >= 0),
   provider_plan_id TEXT UNIQUE,
+  provider_plan_id_test TEXT,
+  provider_plan_id_live TEXT,
   start_date       DATE,
   end_date         DATE,
   expiry_date      DATE,
@@ -311,6 +313,12 @@ CREATE INDEX IF NOT EXISTS orders_coupon_id_idx          ON public.orders (coupo
 CREATE INDEX IF NOT EXISTS order_items_order_id_idx      ON public.order_items (order_id);
 CREATE INDEX IF NOT EXISTS order_items_plan_id_idx       ON public.order_items (plan_id);
 CREATE INDEX IF NOT EXISTS mst_plan_product_id_idx       ON public.mst_plan (product_id);
+CREATE UNIQUE INDEX IF NOT EXISTS mst_plan_provider_plan_test_uk
+  ON public.mst_plan (provider_plan_id_test)
+  WHERE provider_plan_id_test IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS mst_plan_provider_plan_live_uk
+  ON public.mst_plan (provider_plan_id_live)
+  WHERE provider_plan_id_live IS NOT NULL;
 CREATE INDEX IF NOT EXISTS subscriptions_user_id_idx     ON public.subscriptions (user_id);
 CREATE INDEX IF NOT EXISTS subscriptions_product_id_idx  ON public.subscriptions (product_id);
 CREATE INDEX IF NOT EXISTS subscriptions_plan_id_idx     ON public.subscriptions (plan_id);

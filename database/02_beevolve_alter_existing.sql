@@ -24,12 +24,9 @@ update public.users
    set role = 'admin'
  where email = 'pdtmgrp@gmail.com'::extensions.citext;
 
--- C. Link existing mst_plan rows to Razorpay plans (only after the Razorpay plan exists).
---    Run per plan once Member 2 creates it in Razorpay (see plan, Razorpay section).
---    Example for the monthly premium plan; replace plan_xxx with the real id:
--- (executed as a normal statement by whoever creates the plan)
--- update public.mst_plan set provider_plan_id = 'plan_xxx'
---  where product_id = (select id from public.mst_product where slug = 'beevolve-premium');
+-- C. Store separate Razorpay Test and Live Plan IDs on mst_plan. Use the
+--    corresponding *_test or *_live column; do not infer the mode of the legacy
+--    provider_plan_id value.
 
 -- D. If a table named email_otps exists in the live DB (the backend uses it but
 --    supabase/schema.sql never created it): it is replaced by public.otp_verifications.

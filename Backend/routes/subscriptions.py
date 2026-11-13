@@ -23,6 +23,12 @@ client = (
     else None
 )
 
+RAZORPAY_PLAN_COLUMN = (
+    "provider_plan_id_test"
+    if settings.razorpay_mode == "test"
+    else "provider_plan_id_live"
+)
+
 
 class SubscriptionRequest(BaseModel):
     plan_id: str | None = None
@@ -43,7 +49,7 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
     """Return active service plans and live pricing directly from PostgreSQL."""
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT pl.id AS plan_id,
                    pl.product_id,
                    pr.slug,
@@ -53,14 +59,14 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
                    pl.duration_days,
                    pl.amount AS amount_paise,
                    pl.currency,
-                   pl.provider_plan_id
+                   pl.{RAZORPAY_PLAN_COLUMN} AS selected_provider_plan_id
               FROM public.mst_plan pl
               JOIN public.mst_product pr ON pr.id = pl.product_id
              WHERE pl.status = 'active'
                AND pr.status = 'active'
                AND pr.is_active = TRUE
              ORDER BY pl.created_date ASC
-            """
+            """,
         )
         rows = cur.fetchall()
 
@@ -84,7 +90,7 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
                 "amount_paise": amount_paise,
                 "amount_rupees": amount_rupees,
                 "currency": row["currency"],
-                "autopay_enabled": bool(row.get("provider_plan_id")),
+                "autopay_enabled": bool(row.get("selected_provider_plan_id")),
             }
         )
 
@@ -116,30 +122,34 @@ def create_subscription(
     with conn.cursor() as cur:
         if plan_uuid:
             cur.execute(
-                """
+                f"""
                 SELECT pl.id, pl.product_id, pl.amount, pl.currency,
-                       pl.duration_days, pl.provider_plan_id
+                       pl.duration_days,
+                       pl.{RAZORPAY_PLAN_COLUMN} AS selected_provider_plan_id
                   FROM public.mst_plan pl
+                  JOIN public.mst_product pr ON pr.id = pl.product_id
                  WHERE pl.id = %s
                    AND pl.status = 'active'
-                   AND pl.provider_plan_id IS NOT NULL
+                   AND pr.status = 'active'
+                   AND pr.is_active = TRUE
                  LIMIT 1
                 """,
                 (plan_uuid,),
             )
             plan = cur.fetchone()
 
-        if not plan and service_name:
+        elif service_name:
             cur.execute(
-                """
+                f"""
                 SELECT pl.id, pl.product_id, pl.amount, pl.currency,
-                       pl.duration_days, pl.provider_plan_id
+                       pl.duration_days,
+                       pl.{RAZORPAY_PLAN_COLUMN} AS selected_provider_plan_id
                   FROM public.mst_plan pl
                   JOIN public.mst_product pr ON pr.id = pl.product_id
                  WHERE LOWER(pr.name) = LOWER(%s)
                    AND pl.status = 'active'
                    AND pr.status = 'active'
-                   AND pl.provider_plan_id IS NOT NULL
+                   AND pr.is_active = TRUE
                  ORDER BY pl.created_date ASC
                  LIMIT 1
                 """,
@@ -151,6 +161,46 @@ def create_subscription(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Plan not found or not configured for autopay.",
+        )
+
+    provider_plan_id = plan.get("selected_provider_plan_id")
+    if not provider_plan_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"No Razorpay {settings.razorpay_mode} Plan ID is configured for this plan.",
+        )
+
+    try:
+        provider_plan = client.plan.fetch(provider_plan_id)
+    except Exception as exc:
+        logger.warning(
+            "Razorpay Plan ID is unavailable in the configured %s account",
+            settings.razorpay_mode,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "The configured Razorpay Plan ID is unavailable in the selected "
+                f"{settings.razorpay_mode} account. Check the matching provider_plan_id column."
+            ),
+        ) from exc
+
+    provider_item = provider_plan.get("item") or {}
+    try:
+        provider_amount = int(provider_item.get("amount", -1))
+    except (TypeError, ValueError):
+        provider_amount = -1
+    if (
+        provider_plan.get("id") != provider_plan_id
+        or provider_amount != int(plan["amount"])
+        or provider_item.get("currency") != plan["currency"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "The Razorpay Plan amount or currency does not match the selected "
+                "PostgreSQL plan. Update the provider Plan before retrying."
+            ),
         )
 
     order_id = str(uuid.uuid4())
@@ -175,7 +225,7 @@ def create_subscription(
     try:
         subscription = client.subscription.create(
             {
-                "plan_id": plan["provider_plan_id"],
+                "plan_id": provider_plan_id,
                 "customer_notify": 1,
                 "total_count": 12,
                 "notes": {

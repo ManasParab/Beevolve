@@ -3,7 +3,7 @@
 ## Project structure
 
 - `Frontend/` — existing Beevolve UI, CSS, hero video and browser-side API calls.
-- `Backend/` — FastAPI API and server-side Supabase connection.
+- `Backend/` — FastAPI API backed by PostgreSQL.
 - `supabase/schema.sql` — profiles table, RLS and signup trigger.
 
 ## Security architecture
@@ -26,6 +26,8 @@ Open a terminal in:
 
 `Backend`
 
+Copy `Backend/.env.example` to the untracked `Backend/.env`, then set the
+PostgreSQL `DATABASE_URL`, JWT secrets, and any required email/OAuth settings.
 Create the uv virtual environment and install dependencies:
 
     uv venv
@@ -36,7 +38,19 @@ If PowerShell blocks script activation, run this once in PowerShell:
 
     Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
-The backend reads Supabase settings from `Backend/.env`. Copy your project URL and anon/publishable key into that file before starting the API.
+The backend reads secrets from `Backend/.env` and non-secret defaults from
+`Backend/config.yml`. Razorpay mode is selected with `APP_ENV`:
+
+- `APP_ENV=development` (default) loads `Backend/dev.yml` and Razorpay Test
+  credentials (`RAZORPAY_TEST_KEY_ID`, `RAZORPAY_TEST_KEY_SECRET`, and
+  `RAZORPAY_TEST_WEBHOOK_SECRET`).
+- `APP_ENV=production` loads `Backend/production.yml` and Razorpay Live
+  credentials (`RAZORPAY_LIVE_KEY_ID`, `RAZORPAY_LIVE_KEY_SECRET`, and
+  `RAZORPAY_LIVE_WEBHOOK_SECRET`).
+
+Keep all credential values only in the untracked `Backend/.env` or deployment
+environment. `Backend/.env.example` contains placeholders only. The selected
+Key ID must match its mode (`rzp_test_...` or `rzp_live_...`).
 
 Start FastAPI:
 
@@ -56,9 +70,27 @@ Swagger:
 
 ### Payments
 
-Payment order creation and verification are part of the main backend under
-`/api/payments`. Add the Razorpay test credentials to `Backend/.env` as
-`RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Keep this file private.
+One-time payment order creation and verification are provided by
+`/api/payments`. Active plans and PostgreSQL prices are returned by
+`GET /api/subscriptions/plans`; checkout sends the selected PostgreSQL `plan_id`.
+Autopay uses the matching environment-specific provider Plan ID. Existing
+provider Plans must match the PostgreSQL plan amount and currency. To enable
+separate Test and Live Plan IDs on an existing database, review and apply
+`database/04_razorpay_environment_plan_ids.sql` through the normal database
+change process; this project startup does not run it automatically.
+For the local Beevolve Premium INR 1 monthly Test Plan, create a matching Plan in
+your personal Razorpay Test account, replace the placeholder in
+`database/05_seed_beevolve_premium_test_plan.sql`, and run that script in
+pgAdmin's Query Tool. It updates only the identified Premium plan's
+`provider_plan_id_test`; it does not change the price or Live Plan ID. The
+legacy `RAZORPAY_PLAN_ID` environment variable is not used by the current
+subscription route.
+
+The registered user's email is stored in PostgreSQL and available to the
+authenticated backend, but payment confirmation does not currently generate
+an invoice or send invoice emails. SMTP configuration is currently used for
+authentication emails only; invoice delivery needs a separately implemented
+invoice workflow and its required provider configuration.
 
 ### Frontend
 

@@ -191,8 +191,8 @@
       <h1>More momentum,<br><em>one service at a time.</em></h1>
 
       <p class="subscriptions-lede">
-        Choose the support that fits your next move. Each service can
-        be purchased individually through the Razorpay checkout.
+        Choose a one-time service or Beevolve Premium's monthly
+        subscription. Prices are loaded directly from PostgreSQL.
       </p>
 
       <div class="plans">
@@ -264,6 +264,27 @@
             Buy service <span aria-hidden="true">-&gt;</span>
           </button>
         </article>
+
+        <article class="plan">
+          <span class="plan-label">Monthly subscription</span>
+          <h2>Beevolve Premium Plan</h2>
+          <p>
+            Unlock Beevolve Premium with a recurring monthly payment.
+          </p>
+
+          <div class="plan-price">
+            Loading price...
+          </div>
+
+          <button
+            type="button"
+            class="btn-primary buy-service"
+            data-service="Beevolve Premium Plan"
+            data-plan-id=""
+            disabled>
+            Choose Premium <span aria-hidden="true">-&gt;</span>
+          </button>
+        </article>
       </div>
 
       <a class="back-home" href="dashboard.html">
@@ -311,7 +332,10 @@
             return;
           }
 
-          priceEl.innerHTML = `Rs. ${plan.amount_rupees} <small>/ one time</small>`;
+          const billingLabel = plan.category === "subscription"
+            ? ` / ${plan.plan_interval}`
+            : " / one time";
+          priceEl.innerHTML = `Rs. ${plan.amount_rupees} <small>${billingLabel}</small>`;
           button.dataset.amount = String(plan.amount_rupees);
           button.dataset.planId = plan.plan_id;
           button.disabled = false;

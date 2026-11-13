@@ -3,6 +3,7 @@
 from datetime import date
 import logging
 import uuid
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 import psycopg
@@ -31,6 +32,7 @@ class PaymentVerification(BaseModel):
 
 class OrderRequest(BaseModel):
     service: str = "Career Toolkit"
+    plan_id: str | None = Field(default=None, min_length=1)
     coupon_code: str | None = None
 
 
@@ -53,21 +55,47 @@ def create_order(
             detail="Razorpay is not configured in Backend/.env.",
         )
 
+    plan_uuid = None
+    if data.plan_id:
+        try:
+            plan_uuid = str(UUID(data.plan_id))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A valid plan_id is required.",
+            ) from exc
+
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT pl.id, pl.amount, pl.currency
-              FROM public.mst_plan pl
-              JOIN public.mst_product pr ON pr.id = pl.product_id
-             WHERE pl.status = 'active'
-               AND pr.status = 'active'
-               AND pr.is_active = TRUE
-               AND LOWER(pr.name) = LOWER(%s)
-             ORDER BY pl.created_date ASC
-             LIMIT 1
-            """,
-            (data.service.strip(),),
-        )
+        if plan_uuid:
+            cur.execute(
+                """
+                SELECT pl.id, pl.amount, pl.currency, pr.name AS service_name
+                  FROM public.mst_plan pl
+                  JOIN public.mst_product pr ON pr.id = pl.product_id
+                 WHERE pl.status = 'active'
+                   AND pr.status = 'active'
+                   AND pr.is_active = TRUE
+                   AND pl.id = %s
+                   AND LOWER(pr.name) = LOWER(%s)
+                 LIMIT 1
+                """,
+                (plan_uuid, data.service.strip()),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT pl.id, pl.amount, pl.currency, pr.name AS service_name
+                  FROM public.mst_plan pl
+                  JOIN public.mst_product pr ON pr.id = pl.product_id
+                 WHERE pl.status = 'active'
+                   AND pr.status = 'active'
+                   AND pr.is_active = TRUE
+                   AND LOWER(pr.name) = LOWER(%s)
+                 ORDER BY pl.created_date ASC
+                 LIMIT 1
+                """,
+                (data.service.strip(),),
+            )
         plan = cur.fetchone()
 
         if not plan:
@@ -131,7 +159,7 @@ def create_order(
                 "receipt": order_id,
                 "notes": {
                     "order_id": order_id,
-                    "service": data.service,
+                    "service": plan["service_name"],
                 },
             }
         )

@@ -2,6 +2,9 @@
 
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+import asyncio
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -21,9 +24,10 @@ if str(BACKEND_DIR) not in sys.path:
 os.environ.setdefault("DATABASE_URL", "postgresql://postgres:test@localhost:5432/beevolve_auth")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-at-least-32-chars-long")
 os.environ.setdefault("JWT_REFRESH_SECRET_KEY", "test-refresh-secret-key-at-least-32-chars")
-os.environ.setdefault("RAZORPAY_KEY_ID", "rzp_test_dummy_key")
-os.environ.setdefault("RAZORPAY_KEY_SECRET", "dummy_razorpay_secret")
-os.environ.setdefault("RAZORPAY_WEBHOOK_SECRET", "dummy_webhook_secret")
+os.environ["APP_ENV"] = "development"
+os.environ.setdefault("RAZORPAY_TEST_KEY_ID", "rzp_test_dummy_key")
+os.environ.setdefault("RAZORPAY_TEST_KEY_SECRET", "dummy_razorpay_secret")
+os.environ.setdefault("RAZORPAY_TEST_WEBHOOK_SECRET", "dummy_webhook_secret")
 os.environ.setdefault("GOOGLE_CLIENT_ID", "dummy-google-client-id.apps.googleusercontent.com")
 os.environ.setdefault("GOOGLE_CLIENT_SECRET", "dummy-google-client-secret")
 os.environ.setdefault("SMTP_USERNAME", "noreply@example.com")
@@ -77,6 +81,30 @@ class InMemoryStore:
             "amount": 100,
             "currency": "INR",
             "provider_plan_id": "plan_rzp_toolkit",
+            "provider_plan_id_test": "plan_test_toolkit",
+            "provider_plan_id_live": "plan_live_toolkit",
+            "status": "active",
+            "created_date": datetime.now(timezone.utc),
+        }
+        premium_product = str(uuid.uuid4())
+        self.products[premium_product] = {
+            "id": premium_product,
+            "slug": "beevolve-premium",
+            "name": "Beevolve Premium Plan",
+            "category": "subscription",
+            "is_active": True,
+            "status": "active",
+        }
+        self.plans["f2abd14c-a2af-422c-95aa-01a1502dde9c"] = {
+            "id": "f2abd14c-a2af-422c-95aa-01a1502dde9c",
+            "product_id": premium_product,
+            "plan_interval": "monthly",
+            "duration_days": 30,
+            "amount": 100,
+            "currency": "INR",
+            "provider_plan_id": "plan_legacy_premium",
+            "provider_plan_id_test": None,
+            "provider_plan_id_live": None,
             "status": "active",
             "created_date": datetime.now(timezone.utc),
         }
@@ -361,7 +389,37 @@ class FakeCursor:
                         "amount_paise": pl["amount"],
                         "currency": pl["currency"],
                         "provider_plan_id": pl["provider_plan_id"],
+                        "selected_provider_plan_id": pl.get("provider_plan_id_test"),
                     })
+            return
+
+        if (
+            "FROM public.mst_plan pl JOIN public.mst_product pr" in q
+            and "pl.id = %s" in q
+            and "LOWER(pr.name) = LOWER(%s)" not in q
+        ):
+            pl = self.store.plans.get(str(params[0]))
+            if pl:
+                pr = self.store.products[pl["product_id"]]
+                if pl["status"] == "active" and pr["status"] == "active" and pr["is_active"]:
+                    self._one = {
+                        **pl,
+                        "service_name": pr["name"],
+                        "selected_provider_plan_id": pl.get("provider_plan_id_test"),
+                    }
+            return
+
+        if "FROM public.mst_plan pl JOIN public.mst_product pr" in q and "pl.id = %s" in q:
+            pl = self.store.plans.get(str(params[0]))
+            if pl:
+                pr = self.store.products[pl["product_id"]]
+                if (
+                    pr["name"].lower() == str(params[1]).lower()
+                    and pl["status"] == "active"
+                    and pr["status"] == "active"
+                    and pr["is_active"]
+                ):
+                    self._one = {**pl, "service_name": pr["name"]}
             return
 
         if "FROM public.mst_plan pl JOIN public.mst_product pr" in q and "LOWER(pr.name) = LOWER(%s)" in q:
@@ -369,7 +427,10 @@ class FakeCursor:
             for pl in self.store.plans.values():
                 pr = self.store.products[pl["product_id"]]
                 if pr["name"].lower() == target and pl["status"] == "active":
-                    self._one = dict(pl)
+                    self._one = {
+                        **pl,
+                        "selected_provider_plan_id": pl.get("provider_plan_id_test"),
+                    }
                     return
             return
 
@@ -508,6 +569,12 @@ class FakeCursor:
             self._one = {"registered": is_new}
             return
 
+        if "UPDATE public.webhook_events SET processed_at" in q:
+            event_id = params[1]
+            if event_id in self.store.webhook_events:
+                self.store.webhook_events[event_id]["processed_at"] = params[0]
+            return
+
         raise AssertionError(f"Unhandled SQL in test double: {q}")
 
 
@@ -552,6 +619,20 @@ def make_request(cookies: dict[str, str] | None = None, headers: dict[str, str] 
         "client": ("127.0.0.1", 50000),
     }
     return Request(scope)
+
+
+def make_webhook_request(body: bytes, headers: dict[str, str]) -> Request:
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/webhooks/razorpay",
+        "headers": [(key.lower().encode("latin-1"), value.encode("latin-1")) for key, value in headers.items()],
+        "client": ("127.0.0.1", 50000),
+    }
+    return Request(scope, receive)
 
 
 class TestBeEvolvePostgresBackend(unittest.TestCase):
@@ -788,12 +869,22 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         catalog = sub_routes.list_active_plans(conn=self.conn)
         self.assertEqual(catalog["plans"][0]["amount_paise"], 100)
         self.assertEqual(catalog["plans"][0]["amount_rupees"], 1)
+        premium_catalog_plan = next(
+            plan for plan in catalog["plans"] if plan["slug"] == "beevolve-premium"
+        )
+        self.assertEqual(premium_catalog_plan["plan_interval"], "monthly")
+        self.assertEqual(premium_catalog_plan["amount_paise"], 100)
+        self.assertFalse(premium_catalog_plan["autopay_enabled"])
 
         # Create Razorpay order with SAVE20 coupon (100 -> 80)
         with patch.object(payment_routes, "client") as mock_rzp:
             mock_rzp.order.create.return_value = {"id": "order_rzp_1", "amount": 80, "currency": "INR"}
             order_resp = payment_routes.create_order(
-                payment_routes.OrderRequest(service="Career Toolkit", coupon_code="SAVE20"),
+                payment_routes.OrderRequest(
+                    service="Career Toolkit",
+                    plan_id="61af1c9e-ba0f-4a83-ac8d-e95773a13b04",
+                    coupon_code="SAVE20",
+                ),
                 user_id=uid,
                 conn=self.conn,
             )
@@ -872,8 +963,12 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         )
         self.assertEqual(updated["profile"]["mobile"], "+919876543213")
 
-        # Subscription creation resolves by service fallback when plan_id UUID differs
+        # Subscription creation uses the exact selected PostgreSQL plan.
         with patch.object(sub_routes, "client") as mock_rzp:
+            mock_rzp.plan.fetch.return_value = {
+                "id": "plan_test_toolkit",
+                "item": {"amount": 100, "currency": "INR"},
+            }
             mock_rzp.subscription.create.return_value = {
                 "id": "sub_created_1",
                 "short_url": "https://rzp.io/i/sub_created_1",
@@ -881,7 +976,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
             }
             created_sub = sub_routes.create_subscription(
                 sub_routes.SubscriptionRequest(
-                    plan_id="00000000-0000-0000-0000-000000000000",
+                    plan_id="61af1c9e-ba0f-4a83-ac8d-e95773a13b04",
                     service="Career Toolkit",
                 ),
                 user_id=uid,
@@ -889,6 +984,64 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
             )
         self.assertTrue(created_sub["success"])
         self.assertEqual(created_sub["subscription_id"], "sub_created_1")
+
+        # A Plan ID from a different account/mode must be rejected before writes.
+        order_count = len(self.store.orders)
+        with patch.object(sub_routes, "client") as mock_rzp:
+            mock_rzp.plan.fetch.return_value = {
+                "id": "plan_live_toolkit",
+                "item": {"amount": 100, "currency": "INR"},
+            }
+            with self.assertRaises(HTTPException) as ctx:
+                sub_routes.create_subscription(
+                    sub_routes.SubscriptionRequest(
+                        plan_id="61af1c9e-ba0f-4a83-ac8d-e95773a13b04",
+                        service="Career Toolkit",
+                    ),
+                    user_id=uid,
+                    conn=self.conn,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(len(self.store.orders), order_count)
+
+        premium_plan = self.store.plans["f2abd14c-a2af-422c-95aa-01a1502dde9c"]
+        order_count = len(self.store.orders)
+        with patch.object(sub_routes, "client") as mock_rzp:
+            with self.assertRaises(HTTPException) as ctx:
+                sub_routes.create_subscription(
+                    sub_routes.SubscriptionRequest(
+                        plan_id=premium_plan["id"],
+                        service="Beevolve Premium Plan",
+                    ),
+                    user_id=uid,
+                    conn=self.conn,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        mock_rzp.plan.fetch.assert_not_called()
+        self.assertEqual(len(self.store.orders), order_count)
+
+        premium_plan["provider_plan_id_test"] = "plan_test_premium"
+        with patch.object(sub_routes, "client") as mock_rzp:
+            mock_rzp.plan.fetch.return_value = {
+                "id": "plan_test_premium",
+                "item": {"amount": 100, "currency": "INR"},
+            }
+            mock_rzp.subscription.create.return_value = {
+                "id": "sub_created_premium",
+                "short_url": "https://rzp.io/i/sub_created_premium",
+                "status": "created",
+            }
+            premium_subscription = sub_routes.create_subscription(
+                sub_routes.SubscriptionRequest(
+                    plan_id=premium_plan["id"],
+                    service="Beevolve Premium Plan",
+                ),
+                user_id=uid,
+                conn=self.conn,
+            )
+        self.assertTrue(premium_subscription["success"])
+        mock_rzp.plan.fetch.assert_called_once_with("plan_test_premium")
+        self.assertEqual(len(self.store.orders), order_count + 1)
 
         # 5 wrong passwords lock the account (429)
         for attempt in range(5):
@@ -901,6 +1054,72 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                 )
             expected_status = 429 if attempt == 4 else 401
             self.assertEqual(ctx.exception.status_code, expected_status)
+
+    def test_06_subscription_webhook_signature_and_dispatch(self) -> None:
+        payload = {
+            "event": "subscription.charged",
+            "payload": {
+                "subscription": {
+                    "entity": {
+                        "id": "sub_test_webhook",
+                        "notes": {"order_id": str(uuid.uuid4())},
+                        "current_end": 1_800_000_000,
+                        "charge_at": 1_800_000_000,
+                    }
+                },
+                "payment": {
+                    "entity": {
+                        "id": "pay_test_webhook",
+                        "order_id": "order_test_webhook",
+                        "amount": 100,
+                        "created_at": 1_700_000_000,
+                        "method": "emandate",
+                    }
+                },
+            },
+        }
+        raw_body = json.dumps(payload).encode("utf-8")
+        event_id = "evt_test_subscription_charged"
+
+        invalid_request = make_webhook_request(
+            raw_body,
+            {"X-Razorpay-Signature": "invalid", "X-Razorpay-Event-Id": event_id},
+        )
+        with patch.object(webhook_routes, "open_connection") as open_connection:
+            with self.assertRaises(HTTPException) as ctx:
+                asyncio.run(webhook_routes.razorpay_webhook(invalid_request))
+        self.assertEqual(ctx.exception.status_code, 400)
+        open_connection.assert_not_called()
+
+        signature = hmac.new(
+            webhook_routes.settings.razorpay_webhook_secret.encode("utf-8"),
+            raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        valid_request = make_webhook_request(
+            raw_body,
+            {"X-Razorpay-Signature": signature, "X-Razorpay-Event-Id": event_id},
+        )
+        with patch.object(webhook_routes, "open_connection", return_value=self.conn):
+            result = asyncio.run(webhook_routes.razorpay_webhook(valid_request))
+
+        self.assertEqual(result, {"status": "processed"})
+        self.assertIn(event_id, self.store.webhook_events)
+        charged_calls = [
+            params for name, params in self.store.function_calls
+            if name == "apply_subscription_charged"
+        ]
+        self.assertEqual(len(charged_calls), 1)
+        self.assertEqual(
+            charged_calls[0][:5],
+            (
+                payload["payload"]["subscription"]["entity"]["notes"]["order_id"],
+                "sub_test_webhook",
+                "pay_test_webhook",
+                "order_test_webhook",
+                100,
+            ),
+        )
 
 
 if __name__ == "__main__":

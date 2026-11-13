@@ -62,6 +62,7 @@
   <input type="checkbox" id="enable-autopay">
   <span class="autopay-copy">
     <strong>Enable Autopay</strong>
+    <small id="autopay-status">Available when a matching Razorpay Plan is configured.</small>
   </span>
 </label>
 
@@ -92,11 +93,9 @@
         }
         const data = await response.json();
         const plans = data.plans || [];
-        const matched = plans.find(
-          p =>
-            (planId && p.plan_id === planId) ||
-            String(p.name).toLowerCase() === String(service).toLowerCase()
-        );
+        const matched = planId
+          ? plans.find(p => p.plan_id === planId && String(p.name).toLowerCase() === String(service).toLowerCase())
+          : plans.find(p => String(p.name).toLowerCase() === String(service).toLowerCase());
 
         if (!matched) {
           document.getElementById("service-name").textContent = "Service unavailable";
@@ -108,7 +107,14 @@
         service = matched.name;
         planId = matched.plan_id;
         document.getElementById("service-name").textContent = matched.name;
-        document.getElementById("service-price").textContent = `Rs. ${matched.amount_rupees}`;
+        const priceSuffix = matched.category === "subscription"
+          ? ` / ${matched.plan_interval}`
+          : "";
+        document.getElementById("service-price").textContent = `Rs. ${matched.amount_rupees}${priceSuffix}`;
+        autopayCheckbox.disabled = !matched.autopay_enabled;
+        document.getElementById("autopay-status").textContent = matched.autopay_enabled
+          ? "Recurring billing through Razorpay."
+          : "Unavailable until a matching environment-specific Razorpay Plan is configured.";
         button.disabled = false;
       } catch (error) {
         document.getElementById("service-price").textContent = "Unable to load live price from server.";
@@ -164,7 +170,7 @@
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ service })
+          body: JSON.stringify({ service, plan_id: planId })
         }
       );
 
