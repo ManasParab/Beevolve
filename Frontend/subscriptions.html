@@ -315,9 +315,13 @@
           throw new Error("Unable to load service pricing.");
         }
         const data = await response.json();
-        const plansByName = new Map(
-          (data.plans || []).map(plan => [String(plan.name).toLowerCase(), plan])
-        );
+        const plansByName = new Map();
+        (data.plans || []).forEach(plan => {
+          const key = String(plan.name).toLowerCase();
+          const productPlans = plansByName.get(key) || [];
+          productPlans.push(plan);
+          plansByName.set(key, productPlans);
+        });
 
         cards.forEach(card => {
           const button = card.querySelector(".buy-service");
@@ -325,19 +329,20 @@
           if (!button || !priceEl) return;
 
           const serviceName = String(button.dataset.service || "").trim();
-          const plan = plansByName.get(serviceName.toLowerCase());
-          if (!plan) {
+          const productPlans = plansByName.get(serviceName.toLowerCase());
+          if (!productPlans || productPlans.length === 0) {
             priceEl.textContent = "Unavailable";
             button.disabled = true;
             return;
           }
 
-          const billingLabel = plan.category === "subscription"
-            ? ` / ${plan.plan_interval}`
-            : " / one time";
-          priceEl.innerHTML = `Rs. ${plan.amount_rupees} <small>${billingLabel}</small>`;
-          button.dataset.amount = String(plan.amount_rupees);
-          button.dataset.planId = plan.plan_id;
+          const oneTimePlan = productPlans.find(plan => plan.plan_interval !== "monthly")
+            || productPlans[0];
+          const monthlyPlan = productPlans.find(plan => plan.plan_interval === "monthly");
+          priceEl.innerHTML = `Rs. ${oneTimePlan.amount_rupees} <small>/ one time</small>`;
+          button.dataset.amount = String(oneTimePlan.amount_rupees);
+          button.dataset.planId = oneTimePlan.plan_id;
+          button.dataset.autopayPlanId = monthlyPlan ? monthlyPlan.plan_id : "";
           button.disabled = false;
         });
       } catch (error) {
@@ -360,7 +365,8 @@
           const params = new URLSearchParams({
           service: button.dataset.service,
           amount: button.dataset.amount,
-          plan_id: button.dataset.planId
+          plan_id: button.dataset.planId,
+          autopay_plan_id: button.dataset.autopayPlanId
         });
 
           window.location.href = `checkout.html?${params.toString()}`;

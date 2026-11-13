@@ -90,7 +90,10 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
                 "amount_paise": amount_paise,
                 "amount_rupees": amount_rupees,
                 "currency": row["currency"],
-                "autopay_enabled": bool(row.get("selected_provider_plan_id")),
+                "autopay_enabled": (
+                    row["plan_interval"] == "monthly"
+                    and bool(row.get("selected_provider_plan_id"))
+                ),
             }
         )
 
@@ -123,7 +126,7 @@ def create_subscription(
         if plan_uuid:
             cur.execute(
                 f"""
-                SELECT pl.id, pl.product_id, pl.amount, pl.currency,
+                SELECT pl.id, pl.product_id, pl.amount, pl.currency, pl.plan_interval,
                        pl.duration_days,
                        pl.{RAZORPAY_PLAN_COLUMN} AS selected_provider_plan_id
                   FROM public.mst_plan pl
@@ -141,7 +144,7 @@ def create_subscription(
         elif service_name:
             cur.execute(
                 f"""
-                SELECT pl.id, pl.product_id, pl.amount, pl.currency,
+                SELECT pl.id, pl.product_id, pl.amount, pl.currency, pl.plan_interval,
                        pl.duration_days,
                        pl.{RAZORPAY_PLAN_COLUMN} AS selected_provider_plan_id
                   FROM public.mst_plan pl
@@ -161,6 +164,12 @@ def create_subscription(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Plan not found or not configured for autopay.",
+        )
+
+    if plan["plan_interval"] != "monthly":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Monthly Autopay requires a monthly PostgreSQL plan.",
         )
 
     provider_plan_id = plan.get("selected_provider_plan_id")

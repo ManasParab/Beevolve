@@ -74,7 +74,10 @@ One-time payment order creation and verification are provided by
 `/api/payments`. Active plans and PostgreSQL prices are returned by
 `GET /api/subscriptions/plans`; checkout sends the selected PostgreSQL `plan_id`.
 Autopay uses the matching environment-specific provider Plan ID. Existing
-provider Plans must match the PostgreSQL plan amount and currency. To enable
+provider Plans must match the PostgreSQL plan amount and currency. Monthly
+Autopay is offered only for a `monthly` PostgreSQL plan row; annual plan rows
+remain one-time checkout options and cannot be used for monthly billing. A
+monthly row and its own Test/Live Plan ID are required per service. To enable
 separate Test and Live Plan IDs on an existing database, review and apply
 `database/04_razorpay_environment_plan_ids.sql` through the normal database
 change process; this project startup does not run it automatically.

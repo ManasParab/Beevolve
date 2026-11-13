@@ -869,6 +869,11 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         catalog = sub_routes.list_active_plans(conn=self.conn)
         self.assertEqual(catalog["plans"][0]["amount_paise"], 100)
         self.assertEqual(catalog["plans"][0]["amount_rupees"], 1)
+        toolkit_catalog_plan = next(
+            plan for plan in catalog["plans"] if plan["slug"] == "career-toolkit"
+        )
+        self.assertEqual(toolkit_catalog_plan["plan_interval"], "annual")
+        self.assertFalse(toolkit_catalog_plan["autopay_enabled"])
         premium_catalog_plan = next(
             plan for plan in catalog["plans"] if plan["slug"] == "beevolve-premium"
         )
@@ -963,35 +968,9 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         )
         self.assertEqual(updated["profile"]["mobile"], "+919876543213")
 
-        # Subscription creation uses the exact selected PostgreSQL plan.
-        with patch.object(sub_routes, "client") as mock_rzp:
-            mock_rzp.plan.fetch.return_value = {
-                "id": "plan_test_toolkit",
-                "item": {"amount": 100, "currency": "INR"},
-            }
-            mock_rzp.subscription.create.return_value = {
-                "id": "sub_created_1",
-                "short_url": "https://rzp.io/i/sub_created_1",
-                "status": "created",
-            }
-            created_sub = sub_routes.create_subscription(
-                sub_routes.SubscriptionRequest(
-                    plan_id="61af1c9e-ba0f-4a83-ac8d-e95773a13b04",
-                    service="Career Toolkit",
-                ),
-                user_id=uid,
-                conn=self.conn,
-            )
-        self.assertTrue(created_sub["success"])
-        self.assertEqual(created_sub["subscription_id"], "sub_created_1")
-
-        # A Plan ID from a different account/mode must be rejected before writes.
+        # Annual products retain one-time checkout; they cannot be billed monthly.
         order_count = len(self.store.orders)
         with patch.object(sub_routes, "client") as mock_rzp:
-            mock_rzp.plan.fetch.return_value = {
-                "id": "plan_live_toolkit",
-                "item": {"amount": 100, "currency": "INR"},
-            }
             with self.assertRaises(HTTPException) as ctx:
                 sub_routes.create_subscription(
                     sub_routes.SubscriptionRequest(
@@ -1002,6 +981,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                     conn=self.conn,
                 )
         self.assertEqual(ctx.exception.status_code, 409)
+        mock_rzp.plan.fetch.assert_not_called()
         self.assertEqual(len(self.store.orders), order_count)
 
         premium_plan = self.store.plans["f2abd14c-a2af-422c-95aa-01a1502dde9c"]
@@ -1042,6 +1022,64 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         self.assertTrue(premium_subscription["success"])
         mock_rzp.plan.fetch.assert_called_once_with("plan_test_premium")
         self.assertEqual(len(self.store.orders), order_count + 1)
+        updated_catalog = sub_routes.list_active_plans(conn=self.conn)
+        premium_catalog_plan = next(
+            plan for plan in updated_catalog["plans"] if plan["slug"] == "beevolve-premium"
+        )
+        self.assertTrue(premium_catalog_plan["autopay_enabled"])
+
+        # The provider Plan amount and selected Test account must match.
+        order_count = len(self.store.orders)
+        with patch.object(sub_routes, "client") as mock_rzp:
+            mock_rzp.plan.fetch.return_value = {
+                "id": "plan_live_premium",
+                "item": {"amount": 100, "currency": "INR"},
+            }
+            with self.assertRaises(HTTPException) as ctx:
+                sub_routes.create_subscription(
+                    sub_routes.SubscriptionRequest(
+                        plan_id=premium_plan["id"],
+                        service="Beevolve Premium Plan",
+                    ),
+                    user_id=uid,
+                    conn=self.conn,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(len(self.store.orders), order_count)
+
+        with patch.object(sub_routes, "client") as mock_rzp:
+            mock_rzp.plan.fetch.return_value = {
+                "id": "plan_test_premium",
+                "item": {"amount": 50000, "currency": "INR"},
+            }
+            with self.assertRaises(HTTPException) as ctx:
+                sub_routes.create_subscription(
+                    sub_routes.SubscriptionRequest(
+                        plan_id=premium_plan["id"],
+                        service="Beevolve Premium Plan",
+                    ),
+                    user_id=uid,
+                    conn=self.conn,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(len(self.store.orders), order_count)
+
+        with patch.object(sub_routes, "client") as mock_rzp:
+            mock_rzp.plan.fetch.return_value = {
+                "id": "plan_test_premium",
+                "item": {"amount": 100, "currency": "USD"},
+            }
+            with self.assertRaises(HTTPException) as ctx:
+                sub_routes.create_subscription(
+                    sub_routes.SubscriptionRequest(
+                        plan_id=premium_plan["id"],
+                        service="Beevolve Premium Plan",
+                    ),
+                    user_id=uid,
+                    conn=self.conn,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(len(self.store.orders), order_count)
 
         # 5 wrong passwords lock the account (429)
         for attempt in range(5):

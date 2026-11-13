@@ -61,7 +61,7 @@
 <label class="autopay-option" for="enable-autopay">
   <input type="checkbox" id="enable-autopay">
   <span class="autopay-copy">
-    <strong>Enable Autopay</strong>
+    <strong>Monthly Autopay</strong>
     <small id="autopay-status">Available when a matching Razorpay Plan is configured.</small>
   </span>
 </label>
@@ -78,6 +78,7 @@
     const params = new URLSearchParams(window.location.search);
     let service = params.get("service") || "Career Toolkit";
     let planId = params.get("plan_id");
+    let autopayPlanId = params.get("autopay_plan_id");
     const button = document.getElementById("pay-button");
     const autopayCheckbox = document.getElementById("enable-autopay");
 
@@ -93,9 +94,12 @@
         }
         const data = await response.json();
         const plans = data.plans || [];
+        const matchingPlans = plans.filter(
+          p => String(p.name).toLowerCase() === String(service).toLowerCase()
+        );
         const matched = planId
-          ? plans.find(p => p.plan_id === planId && String(p.name).toLowerCase() === String(service).toLowerCase())
-          : plans.find(p => String(p.name).toLowerCase() === String(service).toLowerCase());
+          ? matchingPlans.find(p => p.plan_id === planId)
+          : matchingPlans.find(p => p.plan_interval !== "monthly") || matchingPlans[0];
 
         if (!matched) {
           document.getElementById("service-name").textContent = "Service unavailable";
@@ -104,17 +108,28 @@
           return;
         }
 
+        const autopayPlan = autopayPlanId
+          ? matchingPlans.find(
+              p => p.plan_id === autopayPlanId && p.plan_interval === "monthly"
+            )
+          : matched.plan_interval === "monthly"
+            ? matched
+            : null;
+
         service = matched.name;
         planId = matched.plan_id;
+        autopayPlanId = autopayPlan ? autopayPlan.plan_id : null;
         document.getElementById("service-name").textContent = matched.name;
-        const priceSuffix = matched.category === "subscription"
-          ? ` / ${matched.plan_interval}`
-          : "";
-        document.getElementById("service-price").textContent = `Rs. ${matched.amount_rupees}${priceSuffix}`;
-        autopayCheckbox.disabled = !matched.autopay_enabled;
-        document.getElementById("autopay-status").textContent = matched.autopay_enabled
-          ? "Recurring billing through Razorpay."
-          : "Unavailable until a matching environment-specific Razorpay Plan is configured.";
+        document.getElementById("service-price").textContent =
+          `Rs. ${matched.amount_rupees} / one time`;
+        autopayCheckbox.disabled = !autopayPlan || !autopayPlan.autopay_enabled;
+        document.getElementById("autopay-status").textContent = !autopayPlan
+          ? "A monthly billing plan is not configured for this service in PostgreSQL."
+          : `Rs. ${autopayPlan.amount_rupees} / month. ${
+              autopayPlan.autopay_enabled
+                ? "Recurring billing through Razorpay."
+                : "A matching environment-specific Razorpay Plan ID is not configured."
+            }`;
         button.disabled = false;
       } catch (error) {
         document.getElementById("service-price").textContent = "Unable to load live price from server.";
@@ -145,7 +160,7 @@
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ plan_id: planId, service })
+            body: JSON.stringify({ plan_id: autopayPlanId, service })
           }
         );
 
