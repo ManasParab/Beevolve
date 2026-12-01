@@ -514,7 +514,7 @@
     *{ animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
   }
 
-/* ---------- Supabase auth integration ---------- */
+/* ---------- Authentication toasts & helpers ---------- */
 .toast-region{
   position:fixed;
   top:20px;
@@ -602,3 +602,48 @@
 }
 
 #reset-form{ display:flex; flex-direction:column; gap:16px; }
+#verify-otp-form{ display:flex; flex-direction:column; gap:16px; }
+
+.otp-input{
+  text-transform: uppercase;
+  font-family: 'IBM Plex Mono', monospace !important;
+  font-size: 17px !important;
+  letter-spacing: 0.28em;
+  font-weight: 600;
+}
+
+.verify-actions-row{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  font-size: 12.5px;
+}
+
+.verify-link-btn{
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--amber);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.verify-link-btn:hover:not(:disabled){
+  color: var(--amber-light);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.verify-link-btn:disabled{
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+
+.verify-link-muted{
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.verify-link-muted:hover{
+  color: var(--text);
+}

@@ -45,6 +45,8 @@ logger = logging.getLogger(__name__)
 
 # In-memory brute-force lockout protection keyed by client IP + lowercase email.
 _login_attempts: dict[str, dict[str, float | int]] = {}
+# Cooldown tracking for password reset requests keyed by lowercase email.
+_forgot_attempts: dict[str, float] = {}
 
 
 def _cookie_kwargs() -> dict[str, Any]:
@@ -283,7 +285,20 @@ class UpdatePasswordRequest(BaseModel):
 class UpdateProfileRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     mobile: str = ""
-    email: EmailStr
+    email: EmailStr | None = None
+
+
+class SendProfileEmailOtpRequest(BaseModel):
+    new_email: EmailStr
+
+
+class VerifyProfileEmailOtpRequest(BaseModel):
+    new_email: EmailStr
+    code: str
+
+
+class DeleteAccountRequest(BaseModel):
+    code: str
 
 
 class SendEmailOtpRequest(BaseModel):
@@ -336,6 +351,11 @@ def register_user(
 
     normalized_email = str(data.email).strip().lower()
     full_name = data.name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="Please enter your full name (at least 2 characters).",
+        )
 
     with conn.cursor() as cur:
         cur.execute(
@@ -391,51 +411,35 @@ def register_user(
     }
 
 
-@router.post("/email-otp/send")
-def send_email_otp(
-    data: SendEmailOtpRequest,
-    conn: psycopg.Connection = Depends(get_db),
-):
-    """Generate a 6-character OTP, store its salted hash in otp_verifications, and email it."""
-    email = str(data.email).strip().lower()
-    user = _fetch_active_user_by_id(conn, data.user_id.strip())
-
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid registration session. Please create your account again.",
-        )
-
-    if str(user["email"]).lower() != email:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email does not match the registered account.",
-        )
-
-    if user.get("email_verified"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This email is already verified.",
-        )
-
-    user_id = str(user["id"])
+def _issue_and_send_otp(
+    conn: psycopg.Connection,
+    *,
+    user_id: str,
+    target_email: str,
+    purpose: str,
+    subject: str,
+    body_intro: str,
+    purpose_prefix: str | None = None,
+) -> None:
+    """Enforce OTP cooldown, store hashed 6-character OTP in PostgreSQL, and send SMTP email."""
+    lookup_pattern = purpose_prefix or purpose
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT created_date
               FROM public.otp_verifications
              WHERE user_id = %s
-               AND purpose = 'email_verification'
+               AND purpose LIKE %s
              ORDER BY created_date DESC
              LIMIT 1
             """,
-            (user_id,),
+            (user_id, lookup_pattern),
         )
         latest = cur.fetchone()
         if latest and latest.get("created_date"):
             elapsed = (datetime.now(timezone.utc) - latest["created_date"]).total_seconds()
             if elapsed < settings.email_otp_resend_seconds:
-                remaining = int(settings.email_otp_resend_seconds - elapsed)
+                remaining = max(1, int(settings.email_otp_resend_seconds - elapsed))
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail=f"Please wait {remaining} seconds before requesting another code.",
@@ -450,39 +454,39 @@ def send_email_otp(
         cur.execute(
             """
             DELETE FROM public.otp_verifications
-             WHERE user_id = %s AND purpose = 'email_verification'
+             WHERE user_id = %s AND purpose LIKE %s
             """,
-            (user_id,),
+            (user_id, lookup_pattern),
         )
         cur.execute(
             """
             INSERT INTO public.otp_verifications
               (user_id, otp_hash, purpose, expires_at, attempts)
-            VALUES (%s, %s, 'email_verification', %s, 0)
+            VALUES (%s, %s, %s, %s, 0)
             """,
-            (user_id, otp_hash, expires_at),
+            (user_id, otp_hash, purpose, expires_at),
         )
     conn.commit()
 
     body_text = (
-        "Hi,\n\n"
-        "Your Beevolve email verification code is:\n\n"
+        f"Hi,\n\n"
+        f"{body_intro}\n\n"
         f"{otp}\n\n"
         f"This code will expire in {settings.email_otp_expiry_minutes} minutes.\n\n"
-        "If you did not create a Beevolve account, you can safely ignore this email.\n\n"
+        "If you did not request this, you can safely ignore this email.\n\n"
         "Regards,\nBeevolve Team\n"
     )
     try:
-        _send_smtp_email(email, "Beevolve email verification code", body_text)
+        _send_smtp_email(target_email, subject, body_text)
     except Exception as exc:
         logger.exception("Email OTP SMTP failure for user %s", user_id)
         with conn.cursor() as cur:
             cur.execute(
                 """
                 DELETE FROM public.otp_verifications
-                 WHERE user_id = %s AND purpose = 'email_verification'
+                 WHERE user_id = %s AND purpose LIKE %s
                 """,
-                (user_id,),
+                (user_id, lookup_pattern),
             )
         conn.commit()
         raise HTTPException(
@@ -490,56 +494,43 @@ def send_email_otp(
             detail="Unable to send the verification email. Please try again.",
         ) from exc
 
-    return {
-        "success": True,
-        "message": "A 6-character verification code has been sent to your email.",
-    }
 
-
-@router.post("/email-otp/verify")
-def verify_email_otp(
-    data: VerifyEmailOtpRequest,
-    response: Response,
-    conn: psycopg.Connection = Depends(get_db),
-):
-    """Verify the 6-character email OTP against otp_verifications and mark user verified."""
+def _verify_otp_record(
+    conn: psycopg.Connection,
+    *,
+    user_id: str,
+    purpose: str,
+    raw_code: str,
+    missing_detail: str = "No active verification code found. Please request a new code.",
+) -> str:
+    """Validate 6-character OTP format, expiry, attempts, and salted hash; return record ID."""
     import re
 
-    email = str(data.email).strip().lower()
-    user = _fetch_active_user_by_id(conn, data.user_id.strip())
-    code = data.code.strip().upper()
-
+    code = raw_code.strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{6}", code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Please enter the 6-character verification code.",
         )
 
-    if not user or str(user["email"]).lower() != email:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid verification request.",
-        )
-
-    user_id = str(user["id"])
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT id, otp_hash, expires_at, attempts
               FROM public.otp_verifications
              WHERE user_id = %s
-               AND purpose = 'email_verification'
+               AND purpose = %s
              ORDER BY created_date DESC
              LIMIT 1
             """,
-            (user_id,),
+            (user_id, purpose),
         )
         otp_record = cur.fetchone()
 
     if not otp_record:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No active verification code found. Please request a new code.",
+            detail=missing_detail,
         )
 
     if datetime.now(timezone.utc) > otp_record["expires_at"]:
@@ -574,6 +565,75 @@ def verify_email_otp(
         )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
+    return str(otp_record["id"])
+
+
+@router.post("/email-otp/send")
+def send_email_otp(
+    data: SendEmailOtpRequest,
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Generate a 6-character OTP, store its salted hash in otp_verifications, and email it."""
+    email = str(data.email).strip().lower()
+    user = _fetch_active_user_by_id(conn, data.user_id.strip())
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid registration session. Please create your account again.",
+        )
+
+    if str(user["email"]).lower() != email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email does not match the registered account.",
+        )
+
+    if user.get("email_verified"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This email is already verified.",
+        )
+
+    _issue_and_send_otp(
+        conn,
+        user_id=str(user["id"]),
+        target_email=email,
+        purpose="email_verification",
+        subject="Beevolve email verification code",
+        body_intro="Your Beevolve email verification code is:",
+    )
+
+    return {
+        "success": True,
+        "message": "A 6-character verification code has been sent to your email.",
+    }
+
+
+@router.post("/email-otp/verify")
+def verify_email_otp(
+    data: VerifyEmailOtpRequest,
+    response: Response,
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Verify the 6-character email OTP against otp_verifications and sign the user in."""
+    email = str(data.email).strip().lower()
+    user = _fetch_active_user_by_id(conn, data.user_id.strip())
+
+    if not user or str(user["email"]).lower() != email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid verification request.",
+        )
+
+    user_id = str(user["id"])
+    otp_record_id = _verify_otp_record(
+        conn,
+        user_id=user_id,
+        purpose="email_verification",
+        raw_code=data.code,
+    )
+
     with conn.cursor() as cur:
         cur.execute(
             "UPDATE public.users SET email_verified = TRUE WHERE id = %s",
@@ -581,7 +641,7 @@ def verify_email_otp(
         )
         cur.execute(
             "DELETE FROM public.otp_verifications WHERE id = %s",
-            (otp_record["id"],),
+            (otp_record_id,),
         )
     user["email_verified"] = True
     access_token, raw_refresh, expires_in = _issue_session_tokens(conn, user)
@@ -869,6 +929,15 @@ def forgot_password(
 ):
     """Send a self-hosted signed password reset link via Gmail SMTP."""
     email = str(data.email).strip().lower()
+    now = time.time()
+    last_sent = _forgot_attempts.get(email, 0.0)
+    if now - last_sent < settings.email_otp_resend_seconds:
+        remaining = max(1, int(settings.email_otp_resend_seconds - (now - last_sent)))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Please wait {remaining} seconds before requesting another reset email.",
+        )
+
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -884,6 +953,7 @@ def forgot_password(
         )
         user = cur.fetchone()
 
+    _forgot_attempts[email] = now
     if user:
         reset_token = create_reset_token(str(user["id"]), str(user["email"]))
         reset_link = f"{settings.frontend_url}/reset-password.html?token={reset_token}"
@@ -899,6 +969,7 @@ def forgot_password(
         try:
             _send_smtp_email(email, "Reset your Beevolve password", body_text)
         except Exception as exc:
+            _forgot_attempts.pop(email, None)
             logger.exception("Forgot password SMTP error for %s", email)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1107,7 +1178,7 @@ def _verify_google_id_token_claims(raw_id_token: str) -> dict[str, Any]:
     if not settings.google_client_id:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GOOGLE_CLIENT_ID is not configured in Backend/.env.",
+            detail="Google sign-in is currently unavailable.",
         )
     try:
         claims = google_id_token.verify_oauth2_token(
@@ -1116,9 +1187,10 @@ def _verify_google_id_token_claims(raw_id_token: str) -> dict[str, Any]:
             settings.google_client_id,
         )
     except ValueError as exc:
+        logger.warning("Invalid Google ID token rejected: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid Google ID token: {exc}",
+            detail="Invalid Google sign-in token.",
         ) from exc
 
     if claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
@@ -1140,7 +1212,7 @@ def google_oauth():
     if not settings.google_client_id or not settings.google_client_secret:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Google OAuth is not configured in Backend/.env.",
+            detail="Google sign-in is currently unavailable.",
         )
 
     params = urlencode(
@@ -1259,6 +1331,19 @@ def microsoft_oauth():
     )
 
 
+def _serialize_profile(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "email": row["email"],
+        "full_name": row["full_name"],
+        "mobile": row["mobile"],
+        "role": row["role"],
+        "email_verified": row["email_verified"],
+        "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
+    }
+
+
 @router.get("/profile")
 def profile(
     user_id: str = Depends(get_current_user_id),
@@ -1281,31 +1366,35 @@ def profile(
     if not row:
         return {"profile": None}
 
-    return {
-        "profile": {
-            "id": str(row["id"]),
-            "email": row["email"],
-            "full_name": row["full_name"],
-            "mobile": row["mobile"],
-            "role": row["role"],
-            "email_verified": row["email_verified"],
-            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
-            "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
-        }
-    }
-
+    return {"profile": _serialize_profile(row)}
 
 
 @router.put("/profile")
 def update_profile(
     data: UpdateProfileRequest,
-    user_id: str = Depends(get_current_user_id),
+    user: dict[str, Any] = Depends(get_current_user),
     conn: psycopg.Connection = Depends(get_db),
 ):
-    """Update the authenticated user's profile in PostgreSQL."""
+    """Update the authenticated user's name and mobile number in PostgreSQL.
 
-    normalized_email = str(data.email).strip().lower()
+    Email changes require OTP verification via /api/auth/profile/email-otp/*.
+    """
+    user_id = str(user["id"])
+    current_email = str(user["email"]).strip().lower()
     full_name = data.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="Please enter your full name (at least 2 characters).",
+        )
+
+    if data.email is not None:
+        requested_email = str(data.email).strip().lower()
+        if requested_email != current_email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="To change your email address, please verify the new email with OTP.",
+            )
 
     try:
         mobile = normalize_indian_mobile(data.mobile, required=False)
@@ -1316,52 +1405,34 @@ def update_profile(
         ) from exc
 
     with conn.cursor() as cur:
-        # Check whether another user already uses this email or mobile.
-        cur.execute(
-            """
-            SELECT id, email, mobile
-              FROM public.users
-             WHERE id <> %s
-               AND (
-                    LOWER(email) = LOWER(%s)
-                    OR (
-                        %s::text IS NOT NULL
-                        AND mobile = %s::text
-                    )
-               )
-             LIMIT 1
-            """,
-            (user_id, normalized_email, mobile, mobile),
-        )
-
-        conflict = cur.fetchone()
-
-        if conflict:
-            if str(conflict["email"]).lower() == normalized_email:
+        if mobile is not None:
+            cur.execute(
+                """
+                SELECT id, mobile
+                  FROM public.users
+                 WHERE id <> %s
+                   AND mobile = %s
+                 LIMIT 1
+                """,
+                (user_id, mobile),
+            )
+            if cur.fetchone():
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="That email address is already in use.",
+                    detail="That mobile number is already in use.",
                 )
 
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="That mobile number is already in use.",
-            )
-
-        # Update the user's profile.
         cur.execute(
             """
             UPDATE public.users
-               SET email = %s,
-                   full_name = %s,
+               SET full_name = %s,
                    mobile = %s
              WHERE id = %s
             RETURNING id, email, full_name, mobile, role, email_verified,
                       created_date AS created_at, updated_date AS updated_at
             """,
-            (normalized_email, full_name, mobile, user_id),
+            (full_name, mobile, user_id),
         )
-
         updated = cur.fetchone()
 
     if not updated:
@@ -1376,20 +1447,256 @@ def update_profile(
     return {
         "success": True,
         "message": "Profile updated successfully.",
-        "profile": {
-            "id": str(updated["id"]),
-            "email": updated["email"],
-            "full_name": updated["full_name"],
-            "mobile": updated["mobile"],
-            "role": updated["role"],
-            "email_verified": updated["email_verified"],
-            "created_at": (
-                updated["created_at"].isoformat()
-                if updated["created_at"] else None
-            ),
-            "updated_at": (
-                updated["updated_at"].isoformat()
-                if updated["updated_at"] else None
-            ),
-        },
+        "profile": _serialize_profile(updated),
+    }
+
+
+@router.post("/profile/email-otp/send")
+def send_profile_email_otp(
+    data: SendProfileEmailOtpRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Send a 6-character OTP to a new email address before updating public.users.email."""
+    user_id = str(user["id"])
+    current_email = str(user["email"]).strip().lower()
+    new_email = str(data.new_email).strip().lower()
+
+    if new_email == current_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New email must be different from your current email.",
+        )
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id
+              FROM public.users
+             WHERE id <> %s
+               AND LOWER(email) = LOWER(%s)
+             LIMIT 1
+            """,
+            (user_id, new_email),
+        )
+        if cur.fetchone():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That email address is already in use.",
+            )
+
+    _issue_and_send_otp(
+        conn,
+        user_id=user_id,
+        target_email=new_email,
+        purpose=f"email_change:{new_email}",
+        purpose_prefix="email_change:%",
+        subject="Beevolve email change verification code",
+        body_intro=f"Your verification code to update your Beevolve email to {new_email} is:",
+    )
+
+    return {
+        "success": True,
+        "message": f"A 6-character verification code has been sent to {new_email}.",
+    }
+
+
+@router.post("/profile/email-otp/verify")
+def verify_profile_email_otp(
+    data: VerifyProfileEmailOtpRequest,
+    response: Response,
+    user: dict[str, Any] = Depends(get_current_user),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Verify OTP sent to the new email, update public.users.email, and refresh session cookie."""
+    user_id = str(user["id"])
+    old_email = str(user["email"]).strip().lower()
+    new_email = str(data.new_email).strip().lower()
+
+    if new_email == old_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New email must be different from your current email.",
+        )
+
+    purpose = f"email_change:{new_email}"
+    _verify_otp_record(
+        conn,
+        user_id=user_id,
+        purpose=purpose,
+        raw_code=data.code,
+        missing_detail="No active verification code found for this email. Please request a new code.",
+    )
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id
+              FROM public.users
+             WHERE id <> %s
+               AND LOWER(email) = LOWER(%s)
+             LIMIT 1
+            """,
+            (user_id, new_email),
+        )
+        if cur.fetchone():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That email address is already in use.",
+            )
+
+        try:
+            cur.execute(
+                """
+                UPDATE public.users
+                   SET email = %s,
+                       email_verified = TRUE
+                 WHERE id = %s
+                RETURNING id, email, full_name, mobile, role, email_verified,
+                          created_date AS created_at, updated_date AS updated_at
+                """,
+                (new_email, user_id),
+            )
+            updated = cur.fetchone()
+        except UniqueViolation as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That email address is already in use.",
+            ) from exc
+
+        cur.execute(
+            "DELETE FROM public.otp_verifications WHERE user_id = %s AND purpose LIKE %s",
+            (user_id, "email_change:%"),
+        )
+
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found.",
+        )
+
+    _log_activity(
+        conn,
+        user_id,
+        "email_changed",
+        entity_id=user_id,
+        metadata={"old_email": old_email, "new_email": new_email},
+    )
+    conn.commit()
+
+    new_access, _ = create_access_token(
+        user_id=user_id,
+        email=new_email,
+        role=str(updated.get("role", "user")),
+    )
+    set_session_cookies(response, new_access, None)
+
+    return {
+        "success": True,
+        "message": "Email updated and verified successfully.",
+        "profile": _serialize_profile(updated),
+    }
+
+
+@router.post("/account/delete-otp/send")
+def send_delete_account_otp(
+    user: dict[str, Any] = Depends(get_current_user),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Send a 6-character OTP to confirm permanent account deletion."""
+    user_id = str(user["id"])
+    email = str(user["email"]).strip().lower()
+
+    _issue_and_send_otp(
+        conn,
+        user_id=user_id,
+        target_email=email,
+        purpose="account_deletion",
+        subject="Beevolve account deletion verification code",
+        body_intro=(
+            "We received a request to permanently delete your Beevolve account. "
+            "Your confirmation code is:"
+        ),
+    )
+
+    return {
+        "success": True,
+        "message": f"A 6-character confirmation code has been sent to {email}.",
+    }
+
+
+@router.post("/account/delete")
+def delete_account(
+    data: DeleteAccountRequest,
+    response: Response,
+    user: dict[str, Any] = Depends(get_current_user),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Verify deletion OTP and delete or anonymize the authenticated user's account."""
+    user_id = str(user["id"])
+    _verify_otp_record(
+        conn,
+        user_id=user_id,
+        purpose="account_deletion",
+        raw_code=data.code,
+        missing_detail="No active deletion code found. Please request a new code.",
+    )
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT EXISTS(SELECT 1 FROM public.orders WHERE user_id = %s) AS has_orders,
+                   EXISTS(SELECT 1 FROM public.subscriptions WHERE user_id = %s) AS has_subs
+            """,
+            (user_id, user_id),
+        )
+        usage = cur.fetchone() or {}
+        has_financial_history = bool(usage.get("has_orders") or usage.get("has_subs"))
+
+        cur.execute(
+            "DELETE FROM public.otp_verifications WHERE user_id = %s",
+            (user_id,),
+        )
+        cur.execute(
+            "DELETE FROM public.refresh_tokens WHERE user_id = %s",
+            (user_id,),
+        )
+        cur.execute(
+            "DELETE FROM public.oauth_accounts WHERE user_id = %s",
+            (user_id,),
+        )
+
+        _log_activity(
+            conn,
+            user_id,
+            "account_deleted",
+            entity_id=user_id,
+            metadata={"mode": "soft_anonymized" if has_financial_history else "hard_deleted"},
+        )
+
+        if has_financial_history:
+            anonymized_email = f"deleted+{user_id}@deleted.beevolve.local"
+            cur.execute(
+                """
+                UPDATE public.users
+                   SET email = %s,
+                       full_name = 'Deleted User',
+                       mobile = NULL,
+                       password_hash = NULL,
+                       email_verified = FALSE,
+                       account_status = 'deleted',
+                       status = 'inactive',
+                       deleted_at = NOW()
+                 WHERE id = %s
+                """,
+                (anonymized_email, user_id),
+            )
+        else:
+            cur.execute("DELETE FROM public.users WHERE id = %s", (user_id,))
+
+    conn.commit()
+    clear_session_cookies(response)
+    return {
+        "success": True,
+        "message": "Your account has been permanently deleted.",
     }

@@ -2,7 +2,11 @@
   "use strict";
 
   // All authentication, OTP, and PostgreSQL sessions use HttpOnly cookies via FastAPI.
-  const API_BASE = "http://127.0.0.1:8000";
+  const API_BASE =
+    window.BEEVOLVE_API_BASE ||
+    (!window.location.hostname || ["127.0.0.1", "localhost"].includes(window.location.hostname)
+      ? `http://${window.location.hostname || "127.0.0.1"}:8000`
+      : window.location.origin);
 
   const $ = (id) => document.getElementById(id);
 
@@ -343,531 +347,186 @@ function normalizeMobile(value) {
 
 
   // ============================================================
-  // EMAIL OTP VERIFICATION
+  // EMAIL OTP VERIFICATION (DIRECT FLOW)
   // ============================================================
 
-  const verifyChoiceEmailBtn =
-    $("verify-choice-email");
-
-  const verifyResendHint =
-    $("verify-resend-hint");
-
-  const verifyResendLink =
-    $("verify-resend");
-
+  const verifyOtpForm = $("verify-otp-form");
+  const verifyOtpInput = $("email-otp-code");
+  const verifyOtpBtn = $("verify-email-otp-btn");
+  const verifyEmailDisplay = $("verify-email-display");
+  const verifyResendBtn = $("verify-resend");
+  const verifyBackLogin = $("verify-back-login");
 
   let pendingSignup = {
-
     userId: null,
-
     email: null,
-
     mobile: null
-
   };
+  let resendTimerId = null;
 
+  function startResendCooldown(seconds = 60) {
+    if (!verifyResendBtn) return;
+    window.clearInterval(resendTimerId);
+    let remaining = seconds;
+    verifyResendBtn.disabled = true;
+    verifyResendBtn.textContent = `Resend code in ${remaining}s`;
 
-  // ------------------------------------------------------------
-  // Show verification panel
-  // ------------------------------------------------------------
-
-  function showVerifyPanel({
-    userId,
-    email,
-    mobile
-  }) {
-
-    pendingSignup = {
-
-      userId,
-
-      email,
-
-      mobile
-
-    };
-
-
-    if (tabs) {
-
-      tabs.style.display = "none";
-    }
-
-
-    if (panelLogin) {
-
-      panelLogin.style.display = "none";
-    }
-
-
-    if (panelRegister) {
-
-      panelRegister.style.display = "none";
-    }
-
-
-    if (panelVerify) {
-
-      panelVerify.style.display = "block";
-    }
-
-
-    if (verifyResendHint) {
-
-      verifyResendHint.style.display =
-        "none";
-    }
-
-
-    // Remove an old OTP box if one exists.
-    const oldOtpArea =
-      $("email-otp-area");
-
-    if (oldOtpArea) {
-
-      oldOtpArea.remove();
-    }
-
-
-    showMessage("");
+    resendTimerId = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        window.clearInterval(resendTimerId);
+        verifyResendBtn.disabled = false;
+        verifyResendBtn.textContent = "Resend code";
+        return;
+      }
+      verifyResendBtn.textContent = `Resend code in ${remaining}s`;
+    }, 1000);
   }
 
+  function showVerifyPanel({ userId, email, mobile, cooldownSeconds = 0 }) {
+    pendingSignup = { userId, email, mobile };
 
-  // ------------------------------------------------------------
-  // Send Email OTP
-  // ------------------------------------------------------------
+    if (tabs) tabs.style.display = "none";
+    if (panelLogin) panelLogin.style.display = "none";
+    if (panelRegister) panelRegister.style.display = "none";
+    if (panelVerify) panelVerify.style.display = "block";
+    if (verifyEmailDisplay) verifyEmailDisplay.textContent = email || "your email";
 
-  async function sendEmailOtp() {
-
-    if (
-      !pendingSignup.email ||
-      !pendingSignup.userId
-    ) {
-
-      showMessage(
-        "Something went wrong. Please create your account again.",
-        "error"
-      );
-
-      return;
+    if (verifyOtpInput) {
+      verifyOtpInput.value = "";
+      verifyOtpInput.focus();
     }
 
+    if (cooldownSeconds > 0) {
+      startResendCooldown(cooldownSeconds);
+    } else if (verifyResendBtn) {
+      window.clearInterval(resendTimerId);
+      verifyResendBtn.disabled = false;
+      verifyResendBtn.textContent = "Resend code";
+    }
+  }
+
+  async function sendEmailOtp({ silent = false } = {}) {
+    if (!pendingSignup.email || !pendingSignup.userId) {
+      showMessage("Something went wrong. Please create your account again.", "error");
+      return false;
+    }
+
+    if (verifyResendBtn) {
+      verifyResendBtn.disabled = true;
+      verifyResendBtn.textContent = "Sending code…";
+    }
 
     try {
+      await api("/api/auth/email-otp/send", {
+        method: "POST",
+        body: JSON.stringify({
+          email: pendingSignup.email,
+          user_id: pendingSignup.userId
+        })
+      });
 
-      verifyChoiceEmailBtn.disabled = true;
+      startResendCooldown(60);
 
-
-      await api(
-        "/api/auth/email-otp/send",
-        {
-          method: "POST",
-
-          body: JSON.stringify({
-
-            email:
-              pendingSignup.email,
-
-            user_id:
-              pendingSignup.userId
-
-          })
-
-        }
-      );
-
-
-      if (verifyResendHint) {
-
-        verifyResendHint.style.display =
-          "block";
+      if (!silent) {
+        showMessage(
+          `A 6-character verification code has been sent to ${pendingSignup.email}.`,
+          "success"
+        );
       }
 
-
-      showMessage(
-        "A 6-character verification code has been sent to your email.",
-        "success"
-      );
-
-
-      showOtpInput();
-
-
+      verifyOtpInput?.focus();
+      return true;
     } catch (error) {
-
-      showMessage(
-        friendlyError(error),
-        "error"
-      );
-
-
-    } finally {
-
-      verifyChoiceEmailBtn.disabled =
-        false;
-
+      if (verifyResendBtn) {
+        verifyResendBtn.disabled = false;
+        verifyResendBtn.textContent = "Resend code";
+      }
+      showMessage(friendlyError(error), "error");
+      return false;
     }
   }
 
-
-  // ------------------------------------------------------------
-  // Create OTP input box
-  // ------------------------------------------------------------
-
-  function showOtpInput() {
-
-    const existing =
-      $("email-otp-area");
-
-
-    // If the box already exists,
-    // just show it again.
-    if (existing) {
-
-      existing.style.display =
-        "block";
-
-      $("email-otp-code")?.focus();
-
-      return;
-    }
-
-
-    const area =
-      document.createElement("div");
-
-
-    area.id =
-      "email-otp-area";
-
-
-    area.style.marginTop =
-      "20px";
-
-
-    area.innerHTML = `
-
-      <div class="field">
-
-        <label for="email-otp-code">
-          Enter the 6-character code
-        </label>
-
-
-        <div class="input-wrap">
-
-          <input
-            type="text"
-            id="email-otp-code"
-            maxlength="6"
-            autocomplete="one-time-code"
-            inputmode="text"
-            placeholder="A7K29P"
-            style="text-transform:uppercase;"
-          >
-
-        </div>
-
-
-        <div class="hint">
-          The code expires in 5 minutes.
-        </div>
-
-      </div>
-
-
-      <button
-        type="button"
-        class="btn-primary"
-        id="verify-email-otp-btn"
-        style="width:100%;"
-      >
-
-        Verify email
-
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-        >
-
-          <path d="M5 12h14"/>
-
-          <path d="M13 5l7 7-7 7"/>
-
-        </svg>
-
-      </button>
-
-    `;
-
-
-    const row =
-      document.getElementById(
-        "verify-choice-row"
-      );
-
-
-    if (
-      row &&
-      row.parentNode
-    ) {
-
-      row.parentNode.insertBefore(
-        area,
-        row.nextSibling
-      );
-    }
-
-
-    $("email-otp-code")?.focus();
-
-
-    // ----------------------------------------------------------
-    // Verify button
-    // ----------------------------------------------------------
-
-    $("verify-email-otp-btn")
-      ?.addEventListener(
-        "click",
-        verifyEmailOtp
-      );
-
-
-    // ----------------------------------------------------------
-    // OTP input formatting
-    // ----------------------------------------------------------
-
-    $("email-otp-code")
-      ?.addEventListener(
-        "input",
-        (event) => {
-
-          event.target.value =
-            event.target.value
-
-              .replace(
-                /[^a-zA-Z0-9]/g,
-                ""
-              )
-
-              .toUpperCase()
-
-              .slice(0, 6);
-
-        }
-      );
-
-
-    // ----------------------------------------------------------
-    // Allow pressing Enter
-    // ----------------------------------------------------------
-
-    $("email-otp-code")
-      ?.addEventListener(
-        "keydown",
-        (event) => {
-
-          if (
-            event.key === "Enter"
-          ) {
-
-            event.preventDefault();
-
-            verifyEmailOtp();
-
-          }
-
-        }
-      );
-  }
-
-
-  // ------------------------------------------------------------
-  // Verify Email OTP
-  // ------------------------------------------------------------
+  verifyOtpInput?.addEventListener("input", (event) => {
+    event.target.value = event.target.value
+      .replace(/[^a-zA-Z0-9]/g, "")
+      .toUpperCase()
+      .slice(0, 6);
+  });
 
   async function verifyEmailOtp() {
-
-    const input =
-      $("email-otp-code");
-
-    const button =
-      $("verify-email-otp-btn");
-
-
-    const code =
-      input?.value
-        .trim()
-        .toUpperCase();
-
-
-    // ----------------------------------------------------------
-    // Validate OTP
-    // ----------------------------------------------------------
+    const code = verifyOtpInput?.value.trim().toUpperCase();
 
     if (!code) {
-
-      showMessage(
-        "Please enter the verification code.",
-        "error"
-      );
-
+      showMessage("Please enter the verification code.", "error");
+      verifyOtpInput?.focus();
       return;
     }
 
-
-    if (
-      !/^[A-Z0-9]{6}$/.test(code)
-    ) {
-
-      showMessage(
-        "Please enter the 6-character verification code.",
-        "error"
-      );
-
+    if (!/^[A-Z0-9]{6}$/.test(code)) {
+      showMessage("Please enter the 6-character verification code.", "error");
+      verifyOtpInput?.focus();
       return;
     }
 
-
-    if (
-      !pendingSignup.email ||
-      !pendingSignup.userId
-    ) {
-
-      showMessage(
-        "Something went wrong. Please create your account again.",
-        "error"
-      );
-
+    if (!pendingSignup.email || !pendingSignup.userId) {
+      showMessage("Something went wrong. Please create your account again.", "error");
       return;
     }
 
-
+    const originalHtml = verifyOtpBtn?.innerHTML;
     try {
+      if (verifyOtpBtn) {
+        verifyOtpBtn.disabled = true;
+        verifyOtpBtn.textContent = "Verifying & signing in…";
+      }
 
-      button.disabled = true;
+      const result = await api("/api/auth/email-otp/verify", {
+        method: "POST",
+        body: JSON.stringify({
+          email: pendingSignup.email,
+          user_id: pendingSignup.userId,
+          code
+        })
+      });
 
-      button.textContent =
-        "Verifying…";
-
-
-      const result =
-        await api(
-          "/api/auth/email-otp/verify",
-          {
-
-            method: "POST",
-
-            body: JSON.stringify({
-
-              email:
-                pendingSignup.email,
-
-              user_id:
-                pendingSignup.userId,
-
-              code:
-                code
-
-            })
-
-          }
-        );
-
-
-      showMessage(
-        result.message ||
-          "Email verified! Signing you in…",
-        "success"
-      );
-
-
-      // --------------------------------------------------------
-      // Direct login -> redirect to dashboard (or fallback login)
-      // --------------------------------------------------------
+      window.clearInterval(resendTimerId);
+      showMessage(result.message || "Email verified! Signing you in…", "success");
 
       setTimeout(() => {
-
         if (result.authenticated) {
           window.location.href = "dashboard.html";
           return;
         }
-
         setMode("login");
-
         if ($("login-email")) {
           $("login-email").value = pendingSignup.email;
         }
-
-      }, 700);
-
-
+      }, 450);
     } catch (error) {
-
-      showMessage(
-        friendlyError(error),
-        "error"
-      );
-
-
+      showMessage(friendlyError(error), "error");
     } finally {
-
-      button.disabled = false;
-
-
-      button.innerHTML = `
-
-        Verify email
-
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-        >
-
-          <path d="M5 12h14"/>
-
-          <path d="M13 5l7 7-7 7"/>
-
-        </svg>
-
-      `;
-
+      if (verifyOtpBtn) {
+        verifyOtpBtn.disabled = false;
+        if (originalHtml) verifyOtpBtn.innerHTML = originalHtml;
+      }
     }
   }
 
+  verifyOtpForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await verifyEmailOtp();
+  });
 
-  // ------------------------------------------------------------
-  // Verify with Email button
-  // ------------------------------------------------------------
+  verifyResendBtn?.addEventListener("click", async () => {
+    await sendEmailOtp();
+  });
 
-  verifyChoiceEmailBtn
-    ?.addEventListener(
-      "click",
-      sendEmailOtp
-    );
-
-
-  // ------------------------------------------------------------
-  // Resend OTP
-  // ------------------------------------------------------------
-
-  verifyResendLink
-    ?.addEventListener(
-      "click",
-      async (event) => {
-
-        event.preventDefault();
-
-        await sendEmailOtp();
-
-      }
-    );
+  verifyBackLogin?.addEventListener("click", (event) => {
+    event.preventDefault();
+    window.clearInterval(resendTimerId);
+    setMode("login");
+  });
 
 
   // ============================================================
@@ -1239,52 +898,49 @@ function normalizeMobile(value) {
       setLoading(
         registerForm,
         true,
-        "Creating account…"
+        "Creating account & sending OTP…"
       );
 
-
       try {
-
-        const result =
-          await api(
-            "/api/auth/register",
-            {
-
-              method: "POST",
-
-              body: JSON.stringify({
-                name,
-                email,
-                mobile,
-                password,
-                confirm_password: confirm,
-                terms_accepted: true,
-              })
-
-            }
-          );
-
+        const result = await api("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            name,
+            email,
+            mobile,
+            password,
+            confirm_password: confirm,
+            terms_accepted: true
+          })
+        });
 
         // Automatically fill the registered email
         // in case user returns to Login.
         if ($("login-email")) {
-
-          $("login-email").value =
-            email;
+          $("login-email").value = email;
         }
 
-
-        // Show email verification screen.
-        showVerifyPanel({
-
-          userId:
-            result.user_id,
-
+        pendingSignup = {
+          userId: result.user_id,
           email,
-
           mobile
+        };
 
+        // Immediately send OTP and transition straight to OTP entry screen.
+        const sent = await sendEmailOtp({ silent: true });
+        showVerifyPanel({
+          userId: result.user_id,
+          email,
+          mobile,
+          cooldownSeconds: sent ? 60 : 0
         });
+
+        if (sent) {
+          showMessage(
+            `Account created! A 6-character code has been sent to ${email}.`,
+            "success"
+          );
+        }
 
 
       } catch (error) {
@@ -1442,20 +1098,19 @@ function normalizeMobile(value) {
   // FORGOT PASSWORD
   // ============================================================
 
+  let forgotInFlight = false;
   $("forgot-password")
     ?.addEventListener(
       "click",
       async (e) => {
-
         e.preventDefault();
-
+        if (forgotInFlight) return;
 
         const email =
           $("login-email")
             ?.value
             .trim()
             .toLowerCase();
-
 
         if (!email) {
           $("login-email")?.focus();
@@ -1465,39 +1120,31 @@ function normalizeMobile(value) {
           );
         }
 
-
+        forgotInFlight = true;
         try {
-
           const result =
             await api(
               "/api/auth/forgot-password",
               {
-
                 method: "POST",
-
                 body: JSON.stringify({
                   email
                 })
-
               }
             );
-
 
           showMessage(
             result.message,
             "success"
           );
-
-
         } catch (error) {
-
           showMessage(
             friendlyError(error),
             "error"
           );
-
+        } finally {
+          forgotInFlight = false;
         }
-
       }
     );
 
@@ -1583,12 +1230,7 @@ function normalizeMobile(value) {
   // AUTHENTICATION CHECK
   // ============================================================
 
-  // If the user already has a valid session,
-  // send them to the dashboard.
-  //
-  // We no longer handle a Supabase email
-  // confirmation URL here because email
-  // verification is now done using our custom OTP.
+  // If the user already has a valid session, send them to the dashboard.
 
   (async () => {
 

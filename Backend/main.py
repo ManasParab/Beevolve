@@ -1,9 +1,11 @@
 """Beevolve FastAPI entry point backed directly by PostgreSQL and HttpOnly cookies."""
 
+import os
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import _pg_bootstrap  # noqa: F401
 import psycopg
 
@@ -31,7 +33,13 @@ REQUIRED_TABLES = (
     "webhook_events",
 )
 
-app = FastAPI(title=settings.app_name, version=settings.app_version)
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    docs_url="/docs" if settings.enable_api_docs else None,
+    redoc_url="/redoc" if settings.enable_api_docs else None,
+    openapi_url="/openapi.json" if settings.enable_api_docs else None,
+)
 
 origins = [
     "http://127.0.0.1:5500",
@@ -42,14 +50,47 @@ if parsed_frontend.scheme and parsed_frontend.netloc:
     frontend_origin = f"{parsed_frontend.scheme}://{parsed_frontend.netloc}"
     if frontend_origin not in origins:
         origins.append(frontend_origin)
+for extra_origin in os.getenv("CORS_ORIGINS", "").split(","):
+    cleaned_origin = extra_origin.strip().rstrip("/")
+    if cleaned_origin and cleaned_origin not in origins:
+        origins.append(cleaned_origin)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def security_and_origin_guard(request: Request, call_next):
+    """Enforce origin checks on cookie mutations and attach security headers."""
+    if (
+        request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        and not request.url.path.startswith("/api/webhooks")
+    ):
+        origin = request.headers.get("origin")
+        if origin and origin.rstrip("/") not in origins:
+            return JSONResponse(status_code=403, content={"detail": "Forbidden origin."})
+        if not origin:
+            referer = request.headers.get("referer")
+            if referer:
+                parsed_ref = urlparse(referer)
+                ref_origin = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
+                if ref_origin not in origins:
+                    return JSONResponse(status_code=403, content={"detail": "Forbidden referer."})
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+    if request.url.path.startswith(("/api/auth", "/api/payments", "/api/subscriptions/me")):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 app.include_router(auth_router)
 app.include_router(payments_router)
@@ -59,7 +100,7 @@ app.include_router(subscriptions_router)
 
 @app.get("/")
 def root():
-    return {"message": "Beevolve API is running", "database": "postgresql"}
+    return {"message": "Beevolve API is running"}
 
 
 @app.get("/api/health")
@@ -69,7 +110,7 @@ def health():
 
 @app.get("/api/health/db")
 def health_db(conn: psycopg.Connection = Depends(get_db)):
-    """Verify PostgreSQL connectivity and presence of all 14 BeEvolve schema tables."""
+    """Verify PostgreSQL connectivity and presence of required schema tables."""
     with conn.cursor() as cur:
         cur.execute("SELECT current_database() AS db_name")
         db_row = cur.fetchone()
@@ -90,8 +131,7 @@ def health_db(conn: psycopg.Connection = Depends(get_db)):
     missing = [name for name in REQUIRED_TABLES if name not in found]
     return {
         "status": "ok" if not missing else "degraded",
-        "database": db_row["db_name"] if db_row else None,
+        "database": "connected" if db_row else None,
         "tables_expected": len(REQUIRED_TABLES),
         "tables_found": len(found),
-        "missing_tables": missing,
     }

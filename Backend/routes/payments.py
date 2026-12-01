@@ -51,7 +51,7 @@ def create_order(
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Razorpay is not configured in Backend/.env.",
+            detail="Payment service is currently unavailable.",
         )
 
     with conn.cursor() as cur:
@@ -168,8 +168,12 @@ def create_order(
         )
     conn.commit()
 
-    razorpay_order["key_id"] = settings.razorpay_key_id
-    return razorpay_order
+    return {
+        "id": razorpay_order["id"],
+        "amount": razorpay_order["amount"],
+        "currency": razorpay_order["currency"],
+        "key_id": settings.razorpay_key_id,
+    }
 
 
 @router.post("/verify")
@@ -182,7 +186,7 @@ def verify_payment(
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Razorpay is not configured in Backend/.env.",
+            detail="Payment service is currently unavailable.",
         )
 
     with conn.cursor() as cur:

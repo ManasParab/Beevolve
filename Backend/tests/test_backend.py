@@ -224,12 +224,72 @@ class FakeCursor:
             self.store.users[str(params[1])]["password_hash"] = params[0]
             return
 
+        if "SELECT id FROM public.users WHERE id <> %s AND LOWER(email) = LOWER(%s)" in q:
+            uid, email = str(params[0]), params[1].lower()
+            for u in self.store.users.values():
+                if u["id"] != uid and u["email"].lower() == email:
+                    self._one = {"id": u["id"]}
+                    return
+            return
+
+        if "SELECT id, mobile FROM public.users WHERE id <> %s AND mobile = %s" in q:
+            uid, mobile = str(params[0]), params[1]
+            for u in self.store.users.values():
+                if u["id"] != uid and mobile and u["mobile"] == mobile:
+                    self._one = {"id": u["id"], "mobile": u["mobile"]}
+                    return
+            return
+
+        if "UPDATE public.users SET full_name = %s, mobile = %s WHERE id = %s" in q:
+            full_name, mobile, uid = params
+            u = self.store.users[str(uid)]
+            u["full_name"] = full_name
+            u["mobile"] = mobile
+            u["updated_date"] = datetime.now(timezone.utc)
+            self._one = {**u, "created_at": u["created_date"], "updated_at": u["updated_date"]}
+            return
+
+        if "UPDATE public.users SET email = %s, email_verified = TRUE WHERE id = %s" in q:
+            email, uid = params
+            u = self.store.users[str(uid)]
+            u["email"] = email
+            u["email_verified"] = True
+            u["updated_date"] = datetime.now(timezone.utc)
+            self._one = {**u, "created_at": u["created_date"], "updated_at": u["updated_date"]}
+            return
+
         if "SELECT id, email, mobile FROM public.users WHERE id <> %s" in q:
             uid, email, _, mobile = str(params[0]), params[1].lower(), params[2], params[3]
             for u in self.store.users.values():
                 if u["id"] != uid and (u["email"].lower() == email or (mobile and u["mobile"] == mobile)):
                     self._one = {"id": u["id"], "email": u["email"], "mobile": u["mobile"]}
                     return
+            return
+
+        if "SELECT EXISTS(SELECT 1 FROM public.orders WHERE user_id = %s) AS has_orders" in q:
+            uid1, uid2 = str(params[0]), str(params[1])
+            self._one = {
+                "has_orders": any(o["user_id"] == uid1 for o in self.store.orders.values()),
+                "has_subs": any(s["user_id"] == uid2 for s in self.store.subscriptions.values()),
+            }
+            return
+
+        if "UPDATE public.users SET email = %s, full_name = 'Deleted User', mobile = NULL" in q:
+            anonymized_email, uid = params[0], str(params[1])
+            u = self.store.users[uid]
+            u["email"] = anonymized_email
+            u["full_name"] = "Deleted User"
+            u["mobile"] = None
+            u["password_hash"] = None
+            u["email_verified"] = False
+            u["account_status"] = "deleted"
+            u["status"] = "inactive"
+            u["deleted_at"] = datetime.now(timezone.utc)
+            return
+
+        if "DELETE FROM public.users WHERE id = %s" in q:
+            uid = str(params[0])
+            self.store.users.pop(uid, None)
             return
 
         if "UPDATE public.users SET email = %s, full_name = %s, mobile = %s WHERE id = %s" in q:
@@ -254,24 +314,48 @@ class FakeCursor:
             self.store.oauth_accounts.setdefault(("google", sub), {"user_id": uid, "provider": "google", "provider_user_id": sub})
             return
 
+        if "DELETE FROM public.oauth_accounts WHERE user_id = %s" in q:
+            uid = str(params[0])
+            self.store.oauth_accounts = {
+                k: v for k, v in self.store.oauth_accounts.items() if v["user_id"] != uid
+            }
+            return
+
         # OTP verifications
+        def _like_match(purpose_val: str, pattern: str) -> bool:
+            if pattern.endswith("%"):
+                return purpose_val.startswith(pattern[:-1])
+            return purpose_val == pattern
+
         if "SELECT created_date FROM public.otp_verifications" in q:
             uid = str(params[0])
-            matches = [o for o in self.store.otp_verifications if o["user_id"] == uid]
+            pattern = params[1] if len(params) > 1 else "%"
+            matches = [
+                o for o in self.store.otp_verifications
+                if o["user_id"] == uid and _like_match(o["purpose"], pattern)
+            ]
             if matches:
                 self._one = {"created_date": matches[-1]["created_date"]}
             return
 
         if "SELECT id, otp_hash, expires_at, attempts FROM public.otp_verifications" in q:
             uid = str(params[0])
-            matches = [o for o in self.store.otp_verifications if o["user_id"] == uid]
+            purpose = params[1] if len(params) > 1 else None
+            matches = [
+                o for o in self.store.otp_verifications
+                if o["user_id"] == uid and (purpose is None or o["purpose"] == purpose)
+            ]
             if matches:
                 self._one = dict(matches[-1])
             return
 
         if "DELETE FROM public.otp_verifications WHERE user_id = %s" in q:
             uid = str(params[0])
-            self.store.otp_verifications = [o for o in self.store.otp_verifications if o["user_id"] != uid]
+            pattern = params[1] if len(params) > 1 else "%"
+            self.store.otp_verifications = [
+                o for o in self.store.otp_verifications
+                if not (o["user_id"] == uid and _like_match(o["purpose"], pattern))
+            ]
             return
 
         if "DELETE FROM public.otp_verifications WHERE id = %s" in q:
@@ -287,12 +371,16 @@ class FakeCursor:
             return
 
         if "INSERT INTO public.otp_verifications" in q:
-            uid, otp_hash, expires_at = str(params[0]), params[1], params[2]
+            if len(params) == 4:
+                uid, otp_hash, purpose, expires_at = str(params[0]), params[1], params[2], params[3]
+            else:
+                uid, otp_hash, expires_at = str(params[0]), params[1], params[2]
+                purpose = "email_verification"
             self.store.otp_verifications.append({
                 "id": str(uuid.uuid4()),
                 "user_id": uid,
                 "otp_hash": otp_hash,
-                "purpose": "email_verification",
+                "purpose": purpose,
                 "expires_at": expires_at,
                 "attempts": 0,
                 "created_date": datetime.now(timezone.utc),
@@ -339,6 +427,13 @@ class FakeCursor:
         if "UPDATE public.refresh_tokens SET revoked = TRUE WHERE token_hash = %s" in q:
             if params[0] in self.store.refresh_tokens:
                 self.store.refresh_tokens[params[0]]["revoked"] = True
+            return
+
+        if "DELETE FROM public.refresh_tokens WHERE user_id = %s" in q:
+            uid = str(params[0])
+            self.store.refresh_tokens = {
+                k: v for k, v in self.store.refresh_tokens.items() if v["user_id"] != uid
+            }
             return
 
         # Activity log
@@ -560,6 +655,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         self.store = InMemoryStore()
         self.conn = FakeConnection(self.store)
         auth_routes._login_attempts.clear()
+        auth_routes._forgot_attempts.clear()
 
     def test_01_openapi_and_health_db(self) -> None:
         schema = main.app.openapi()
@@ -582,6 +678,10 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
             "/api/auth/oauth/google/callback",
             "/api/auth/google",
             "/api/auth/profile",
+            "/api/auth/profile/email-otp/send",
+            "/api/auth/profile/email-otp/verify",
+            "/api/auth/account/delete-otp/send",
+            "/api/auth/account/delete",
             "/api/payments/create-order",
             "/api/payments/verify",
             "/api/subscriptions/create",
@@ -735,6 +835,9 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         mails = []
         with patch.object(auth_routes, "_send_smtp_email", side_effect=lambda to, s, b: mails.append(b)):
             auth_routes.forgot_password(auth_routes.ForgotPasswordRequest(email="reset@example.com"), self.conn)
+            with self.assertRaises(HTTPException) as cooldown_err:
+                auth_routes.forgot_password(auth_routes.ForgotPasswordRequest(email="reset@example.com"), self.conn)
+            self.assertEqual(cooldown_err.exception.status_code, 429)
         self.assertEqual(len(mails), 1)
         reset_token = mails[0].split("?token=")[1].splitlines()[0].strip()
 
@@ -861,6 +964,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         # GET and PUT /profile
         prof = auth_routes.profile(user_id=uid, conn=self.conn)
         self.assertEqual(prof["profile"]["full_name"], "Profile User")
+        user_row = self.store.users[uid]
 
         updated = auth_routes.update_profile(
             auth_routes.UpdateProfileRequest(
@@ -868,10 +972,53 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                 mobile="9876543213",
                 email="profile@example.com",
             ),
-            user_id=uid,
+            user=user_row,
             conn=self.conn,
         )
         self.assertEqual(updated["profile"]["mobile"], "+919876543213")
+        self.assertEqual(updated["profile"]["full_name"], "Updated User")
+
+        # Direct email change via PUT /profile without OTP must be rejected (400)
+        with self.assertRaises(HTTPException) as direct_email_err:
+            auth_routes.update_profile(
+                auth_routes.UpdateProfileRequest(
+                    full_name="Updated User",
+                    mobile="9876543213",
+                    email="bypass@example.com",
+                ),
+                user=user_row,
+                conn=self.conn,
+            )
+        self.assertEqual(direct_email_err.exception.status_code, 400)
+
+        # Profile email change OTP send & verify
+        sent_change_otps = []
+        with patch.object(security, "generate_email_otp", return_value="ZX89QP"), patch.object(
+            auth_routes, "generate_email_otp", return_value="ZX89QP"
+        ), patch.object(auth_routes, "_send_smtp_email", side_effect=lambda to, s, b: sent_change_otps.append((to, b))):
+            otp_send_resp = auth_routes.send_profile_email_otp(
+                auth_routes.SendProfileEmailOtpRequest(new_email="newprofile@example.com"),
+                user=user_row,
+                conn=self.conn,
+            )
+        self.assertTrue(otp_send_resp["success"])
+        self.assertEqual(sent_change_otps[0][0], "newprofile@example.com")
+
+        email_verify_res = Response()
+        email_verify_resp = auth_routes.verify_profile_email_otp(
+            auth_routes.VerifyProfileEmailOtpRequest(
+                new_email="newprofile@example.com",
+                code="ZX89QP",
+            ),
+            response=email_verify_res,
+            user=user_row,
+            conn=self.conn,
+        )
+        self.assertTrue(email_verify_resp["success"])
+        self.assertEqual(self.store.users[uid]["email"], "newprofile@example.com")
+        self.assertTrue(self.store.users[uid]["email_verified"])
+        new_cookies = [v.decode("latin-1") for k, v in email_verify_res.raw_headers if k.lower() == b"set-cookie"]
+        self.assertTrue(any("beevolve_access=" in c for c in new_cookies))
 
         # Subscription creation resolves by service fallback when plan_id UUID differs
         with patch.object(sub_routes, "client") as mock_rzp:
@@ -895,13 +1042,59 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         for attempt in range(5):
             with self.assertRaises(HTTPException) as ctx:
                 auth_routes.login_user(
-                    auth_routes.LoginRequest(email="profile@example.com", password="Wrong@123"),
+                    auth_routes.LoginRequest(email="newprofile@example.com", password="Wrong@123"),
                     make_request(),
                     Response(),
                     self.conn,
                 )
             expected_status = 429 if attempt == 4 else 401
             self.assertEqual(ctx.exception.status_code, expected_status)
+
+        # Account deletion with financial history (orders exist -> soft-anonymized + cookies cleared)
+        with patch.object(security, "generate_email_otp", return_value="DEL123"), patch.object(
+            auth_routes, "generate_email_otp", return_value="DEL123"
+        ), patch.object(auth_routes, "_send_smtp_email", side_effect=lambda to, s, b: None):
+            del_otp = auth_routes.send_delete_account_otp(user=user_row, conn=self.conn)
+        self.assertTrue(del_otp["success"])
+
+        del_res = Response()
+        del_resp = auth_routes.delete_account(
+            auth_routes.DeleteAccountRequest(code="DEL123"),
+            response=del_res,
+            user=user_row,
+            conn=self.conn,
+        )
+        self.assertTrue(del_resp["success"])
+        self.assertEqual(self.store.users[uid]["account_status"], "deleted")
+        self.assertIsNotNone(self.store.users[uid]["deleted_at"])
+        self.assertTrue(self.store.users[uid]["email"].startswith("deleted+"))
+
+        # Account deletion with NO orders/subscriptions -> hard-deleted cleanly
+        clean_reg = auth_routes.register_user(
+            auth_routes.RegisterRequest(
+                name="Clean User",
+                email="clean@example.com",
+                mobile="9876543219",
+                password="Password@1",
+                confirm_password="Password@1",
+            ),
+            self.conn,
+        )
+        clean_uid = clean_reg["user_id"]
+        clean_user = self.store.users[clean_uid]
+        with patch.object(security, "generate_email_otp", return_value="CLN999"), patch.object(
+            auth_routes, "generate_email_otp", return_value="CLN999"
+        ), patch.object(auth_routes, "_send_smtp_email", side_effect=lambda to, s, b: None):
+            auth_routes.send_delete_account_otp(user=clean_user, conn=self.conn)
+
+        clean_del = auth_routes.delete_account(
+            auth_routes.DeleteAccountRequest(code="CLN999"),
+            response=Response(),
+            user=clean_user,
+            conn=self.conn,
+        )
+        self.assertTrue(clean_del["success"])
+        self.assertNotIn(clean_uid, self.store.users)
 
 
 if __name__ == "__main__":

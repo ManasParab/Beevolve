@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Beevolve - Checkout</title>
   <link rel="stylesheet" href="css/styles.css">
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
@@ -73,7 +74,11 @@
     <a class="back-link" href="subscriptions.html">&lt;- Back to services</a>
   </section></main>
   <script>
-    const API_BASE = "http://127.0.0.1:8000";
+    const API_BASE =
+      window.BEEVOLVE_API_BASE ||
+      (!window.location.hostname || ["127.0.0.1", "localhost"].includes(window.location.hostname)
+        ? `http://${window.location.hostname || "127.0.0.1"}:8000`
+        : window.location.origin);
     const params = new URLSearchParams(window.location.search);
     let service = params.get("service") || "Career Toolkit";
     let planId = params.get("plan_id");
@@ -116,7 +121,33 @@
       }
     }
 
-    loadCheckoutPlan();
+    async function ensureCheckoutAuth() {
+      try {
+        let authRes = await fetch(`${API_BASE}/api/auth/me`, { credentials: "include" });
+        let authData = await authRes.json().catch(() => ({}));
+        if (!authData.authenticated) {
+          const refRes = await fetch(`${API_BASE}/api/auth/refresh`, {
+            method: "POST",
+            credentials: "include"
+          });
+          if (refRes.ok) {
+            authRes = await fetch(`${API_BASE}/api/auth/me`, { credentials: "include" });
+            authData = await authRes.json().catch(() => ({}));
+          }
+        }
+        if (!authData.authenticated) {
+          window.location.href = "index.html";
+          return false;
+        }
+        return true;
+      } catch (_) {
+        return true;
+      }
+    }
+
+    ensureCheckoutAuth().then((ok) => {
+      if (ok) loadCheckoutPlan();
+    });
 
   button.addEventListener("click", async () => {
     button.disabled = true;
@@ -201,15 +232,29 @@
 
 
     async function verifyPayment(payment) {
-      const response = await fetch(`${API_BASE}/api/payments/verify`, {
-      method: "POST",
-      credentials: "include",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(payment)
-    });
-      const result = await response.json();
-      alert(result.message);
-      if (result.success) window.location.href = "dashboard.html";
+      try {
+        const response = await fetch(`${API_BASE}/api/payments/verify`, {
+          method: "POST",
+          credentials: "include",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(payment)
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(result.detail || result.message || "Payment verification failed.");
+        }
+        alert(result.message || "Payment processed.");
+        if (result.success) {
+          window.location.href = "dashboard.html";
+          return;
+        }
+        button.disabled = false;
+        button.firstChild.textContent = "Continue to payment ";
+      } catch (err) {
+        alert(err.message || "Unable to verify payment right now.");
+        button.disabled = false;
+        button.firstChild.textContent = "Continue to payment ";
+      }
     }
   </script>
 </body>
