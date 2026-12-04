@@ -297,10 +297,6 @@ class VerifyProfileEmailOtpRequest(BaseModel):
     code: str
 
 
-class DeleteAccountRequest(BaseModel):
-    code: str
-
-
 class SendEmailOtpRequest(BaseModel):
     email: EmailStr
     user_id: str
@@ -1595,108 +1591,4 @@ def verify_profile_email_otp(
         "success": True,
         "message": "Email updated and verified successfully.",
         "profile": _serialize_profile(updated),
-    }
-
-
-@router.post("/account/delete-otp/send")
-def send_delete_account_otp(
-    user: dict[str, Any] = Depends(get_current_user),
-    conn: psycopg.Connection = Depends(get_db),
-):
-    """Send a 6-character OTP to confirm permanent account deletion."""
-    user_id = str(user["id"])
-    email = str(user["email"]).strip().lower()
-
-    _issue_and_send_otp(
-        conn,
-        user_id=user_id,
-        target_email=email,
-        purpose="account_deletion",
-        subject="Beevolve account deletion verification code",
-        body_intro=(
-            "We received a request to permanently delete your Beevolve account. "
-            "Your confirmation code is:"
-        ),
-    )
-
-    return {
-        "success": True,
-        "message": f"A 6-character confirmation code has been sent to {email}.",
-    }
-
-
-@router.post("/account/delete")
-def delete_account(
-    data: DeleteAccountRequest,
-    response: Response,
-    user: dict[str, Any] = Depends(get_current_user),
-    conn: psycopg.Connection = Depends(get_db),
-):
-    """Verify deletion OTP and delete or anonymize the authenticated user's account."""
-    user_id = str(user["id"])
-    _verify_otp_record(
-        conn,
-        user_id=user_id,
-        purpose="account_deletion",
-        raw_code=data.code,
-        missing_detail="No active deletion code found. Please request a new code.",
-    )
-
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT EXISTS(SELECT 1 FROM public.orders WHERE user_id = %s) AS has_orders,
-                   EXISTS(SELECT 1 FROM public.subscriptions WHERE user_id = %s) AS has_subs
-            """,
-            (user_id, user_id),
-        )
-        usage = cur.fetchone() or {}
-        has_financial_history = bool(usage.get("has_orders") or usage.get("has_subs"))
-
-        cur.execute(
-            "DELETE FROM public.otp_verifications WHERE user_id = %s",
-            (user_id,),
-        )
-        cur.execute(
-            "DELETE FROM public.refresh_tokens WHERE user_id = %s",
-            (user_id,),
-        )
-        cur.execute(
-            "DELETE FROM public.oauth_accounts WHERE user_id = %s",
-            (user_id,),
-        )
-
-        _log_activity(
-            conn,
-            user_id,
-            "account_deleted",
-            entity_id=user_id,
-            metadata={"mode": "soft_anonymized" if has_financial_history else "hard_deleted"},
-        )
-
-        if has_financial_history:
-            anonymized_email = f"deleted+{user_id}@deleted.beevolve.local"
-            cur.execute(
-                """
-                UPDATE public.users
-                   SET email = %s,
-                       full_name = 'Deleted User',
-                       mobile = NULL,
-                       password_hash = NULL,
-                       email_verified = FALSE,
-                       account_status = 'deleted',
-                       status = 'inactive',
-                       deleted_at = NOW()
-                 WHERE id = %s
-                """,
-                (anonymized_email, user_id),
-            )
-        else:
-            cur.execute("DELETE FROM public.users WHERE id = %s", (user_id,))
-
-    conn.commit()
-    clear_session_cookies(response)
-    return {
-        "success": True,
-        "message": "Your account has been permanently deleted.",
     }

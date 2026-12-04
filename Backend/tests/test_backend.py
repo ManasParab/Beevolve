@@ -266,32 +266,6 @@ class FakeCursor:
                     return
             return
 
-        if "SELECT EXISTS(SELECT 1 FROM public.orders WHERE user_id = %s) AS has_orders" in q:
-            uid1, uid2 = str(params[0]), str(params[1])
-            self._one = {
-                "has_orders": any(o["user_id"] == uid1 for o in self.store.orders.values()),
-                "has_subs": any(s["user_id"] == uid2 for s in self.store.subscriptions.values()),
-            }
-            return
-
-        if "UPDATE public.users SET email = %s, full_name = 'Deleted User', mobile = NULL" in q:
-            anonymized_email, uid = params[0], str(params[1])
-            u = self.store.users[uid]
-            u["email"] = anonymized_email
-            u["full_name"] = "Deleted User"
-            u["mobile"] = None
-            u["password_hash"] = None
-            u["email_verified"] = False
-            u["account_status"] = "deleted"
-            u["status"] = "inactive"
-            u["deleted_at"] = datetime.now(timezone.utc)
-            return
-
-        if "DELETE FROM public.users WHERE id = %s" in q:
-            uid = str(params[0])
-            self.store.users.pop(uid, None)
-            return
-
         if "UPDATE public.users SET email = %s, full_name = %s, mobile = %s WHERE id = %s" in q:
             email, full_name, mobile, uid = params
             u = self.store.users[str(uid)]
@@ -312,13 +286,6 @@ class FakeCursor:
         if "INSERT INTO public.oauth_accounts" in q:
             uid, sub = str(params[0]), params[1]
             self.store.oauth_accounts.setdefault(("google", sub), {"user_id": uid, "provider": "google", "provider_user_id": sub})
-            return
-
-        if "DELETE FROM public.oauth_accounts WHERE user_id = %s" in q:
-            uid = str(params[0])
-            self.store.oauth_accounts = {
-                k: v for k, v in self.store.oauth_accounts.items() if v["user_id"] != uid
-            }
             return
 
         # OTP verifications
@@ -427,13 +394,6 @@ class FakeCursor:
         if "UPDATE public.refresh_tokens SET revoked = TRUE WHERE token_hash = %s" in q:
             if params[0] in self.store.refresh_tokens:
                 self.store.refresh_tokens[params[0]]["revoked"] = True
-            return
-
-        if "DELETE FROM public.refresh_tokens WHERE user_id = %s" in q:
-            uid = str(params[0])
-            self.store.refresh_tokens = {
-                k: v for k, v in self.store.refresh_tokens.items() if v["user_id"] != uid
-            }
             return
 
         # Activity log
@@ -680,8 +640,6 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
             "/api/auth/profile",
             "/api/auth/profile/email-otp/send",
             "/api/auth/profile/email-otp/verify",
-            "/api/auth/account/delete-otp/send",
-            "/api/auth/account/delete",
             "/api/payments/create-order",
             "/api/payments/verify",
             "/api/subscriptions/create",
@@ -1049,52 +1007,6 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                 )
             expected_status = 429 if attempt == 4 else 401
             self.assertEqual(ctx.exception.status_code, expected_status)
-
-        # Account deletion with financial history (orders exist -> soft-anonymized + cookies cleared)
-        with patch.object(security, "generate_email_otp", return_value="DEL123"), patch.object(
-            auth_routes, "generate_email_otp", return_value="DEL123"
-        ), patch.object(auth_routes, "_send_smtp_email", side_effect=lambda to, s, b: None):
-            del_otp = auth_routes.send_delete_account_otp(user=user_row, conn=self.conn)
-        self.assertTrue(del_otp["success"])
-
-        del_res = Response()
-        del_resp = auth_routes.delete_account(
-            auth_routes.DeleteAccountRequest(code="DEL123"),
-            response=del_res,
-            user=user_row,
-            conn=self.conn,
-        )
-        self.assertTrue(del_resp["success"])
-        self.assertEqual(self.store.users[uid]["account_status"], "deleted")
-        self.assertIsNotNone(self.store.users[uid]["deleted_at"])
-        self.assertTrue(self.store.users[uid]["email"].startswith("deleted+"))
-
-        # Account deletion with NO orders/subscriptions -> hard-deleted cleanly
-        clean_reg = auth_routes.register_user(
-            auth_routes.RegisterRequest(
-                name="Clean User",
-                email="clean@example.com",
-                mobile="9876543219",
-                password="Password@1",
-                confirm_password="Password@1",
-            ),
-            self.conn,
-        )
-        clean_uid = clean_reg["user_id"]
-        clean_user = self.store.users[clean_uid]
-        with patch.object(security, "generate_email_otp", return_value="CLN999"), patch.object(
-            auth_routes, "generate_email_otp", return_value="CLN999"
-        ), patch.object(auth_routes, "_send_smtp_email", side_effect=lambda to, s, b: None):
-            auth_routes.send_delete_account_otp(user=clean_user, conn=self.conn)
-
-        clean_del = auth_routes.delete_account(
-            auth_routes.DeleteAccountRequest(code="CLN999"),
-            response=Response(),
-            user=clean_user,
-            conn=self.conn,
-        )
-        self.assertTrue(clean_del["success"])
-        self.assertNotIn(clean_uid, self.store.users)
 
 
 if __name__ == "__main__":

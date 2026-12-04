@@ -14,11 +14,7 @@
     .explore-link{position:relative;display:flex;align-items:center;gap:9px;padding:10px 15px;border:1px solid var(--amber-deep);border-radius:9px;background:rgba(232,163,61,.12);color:var(--amber-light);font-weight:700;box-shadow:0 0 24px rgba(232,163,61,.1)}
     .explore-link:hover{background:var(--amber);color:#17120c;transform:translateY(-1px)}
     .new-badge{padding:3px 5px;border-radius:4px;background:var(--amber);color:#17120c;font:700 9px 'IBM Plex Mono',monospace;letter-spacing:.08em}
-    .logout{width:100%;border:1px solid var(--border);border-radius:8px;padding:9px 14px;background:var(--surface);color:var(--text-muted);cursor:pointer;font:inherit}.logout:hover{border-color:var(--amber-deep);color:var(--text)}
-    .sidebar-footer-actions{display:grid;gap:10px}.delete-account-btn{width:100%;border:1px solid rgba(224,123,93,.28);border-radius:8px;padding:9px 14px;background:rgba(224,123,93,.06);color:#e08a6d;cursor:pointer;font:inherit;font-size:13px}.delete-account-btn:hover{border-color:rgba(224,123,93,.75);background:rgba(224,123,93,.15);color:#f3a88f}
-    .danger-card{padding:16px;border:1px solid rgba(224,123,93,.45);border-radius:10px;background:rgba(224,123,93,.08)}.danger-card h3{font:600 18px 'Fraunces',serif;color:#f3a88f;margin-bottom:8px}.danger-card p{color:var(--text-muted);font-size:13px;line-height:1.55}
-    .danger-check{display:flex !important;align-items:flex-start;gap:10px;color:var(--text-muted);font-size:12.5px;line-height:1.45;cursor:pointer}.danger-check input{width:16px !important;height:16px;margin-top:2px;flex-shrink:0;accent-color:#e07b5d}
-    .dialog-actions .danger-btn{border-color:rgba(224,123,93,.6);background:#c95c41;color:#fff;font-weight:700}.dialog-actions .danger-btn:hover:not(:disabled){background:#d96a4e}
+    .logout{border:1px solid var(--border);border-radius:8px;padding:9px 14px;background:var(--surface);color:var(--text-muted);cursor:pointer;font:inherit}.logout:hover{border-color:var(--amber-deep);color:var(--text)}
     .dashboard-layout{max-width:1240px;margin:58px auto 0}.profile-sidebar{position:fixed;z-index:10;inset:0 auto 0 0;width:270px;padding:28px 20px;background:rgba(16,13,10,.98);border-right:1px solid var(--border);box-shadow:16px 0 36px rgba(0,0,0,.18);transition:width .25s ease;overflow:hidden}.sidebar-toggle{position:absolute;z-index:2;top:24px;right:-1px;width:31px;height:31px;border:1px solid var(--border);border-right:0;border-radius:8px 0 0 8px;background:var(--surface-2);color:var(--amber-light);cursor:pointer;font-size:17px;line-height:1}.sidebar-toggle:hover{background:var(--amber);color:#17120c}.sidebar-content{padding-top:30px;transition:opacity .15s ease}.dashboard.sidebar-collapsed .profile-sidebar{width:58px;padding-left:12px;padding-right:12px}.dashboard.sidebar-collapsed .sidebar-content{opacity:0;pointer-events:none}.dashboard.sidebar-collapsed .sidebar-toggle{right:13px;border:1px solid var(--border);border-radius:8px}.dashboard.sidebar-collapsed .sidebar-toggle span{display:inline-block;transform:rotate(180deg)}
     .avatar{display:grid;place-items:center;width:58px;height:58px;margin-bottom:18px;border-radius:50%;background:var(--amber);color:#17120c;font:600 25px 'Fraunces',serif}
     .profile-sidebar h2{font:600 22px 'Fraunces',serif;overflow-wrap:anywhere}.profile-sidebar .profile{margin-top:6px}.profile{display:grid;gap:14px}.profile-email{color:var(--text-muted);word-break:break-word;font-size:13px}.sidebar-divider{height:1px;margin:24px 0 18px;background:var(--border)}
@@ -66,10 +62,7 @@
           <button id="edit-profile" class="profile-edit" type="button">Edit profile</button>
           <a class="explore-link sidebar-explore" href="subscriptions.html"><span class="new-badge">NEW</span> Explore services <span aria-hidden="true">-&gt;</span></a>
           <div class="sidebar-divider"></div>
-          <div class="sidebar-footer-actions">
-            <button id="sidebar-logout" class="logout" type="button">Sign out</button>
-            <button id="open-delete-account" class="delete-account-btn" type="button">Delete account</button>
-          </div>
+          <button id="sidebar-logout" class="logout" type="button">Sign out</button>
         </div>
       </aside>
       <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="Close sidebar"></button>
@@ -152,52 +145,6 @@
       <div class="dialog-actions">
         <button id="profile-otp-cancel" type="button">Cancel</button>
         <button id="profile-otp-verify" class="save-profile" type="submit">Verify &amp; update email</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="delete-account-dialog" class="profile-dialog">
-    <div class="dialog-header">
-      <div>
-        <div class="eyebrow" style="color:#e08a6d;">Danger zone</div>
-        <h2 id="delete-dialog-title">Delete account</h2>
-      </div>
-      <button id="close-delete-account" class="dialog-close" type="button" aria-label="Close dialog">&times;</button>
-    </div>
-
-    <div id="delete-step-confirm" class="profile-subpanel">
-      <div class="danger-card">
-        <h3>Are you sure you want to delete your account?</h3>
-        <p>Your Beevolve access, profile details, and saved sessions will be permanently removed. To protect your account, we'll send a 6-character confirmation OTP to <strong id="delete-email-display">your email</strong>.</p>
-      </div>
-      <label class="danger-check" for="delete-understand-check">
-        <input id="delete-understand-check" type="checkbox">
-        <span>I understand that deleting my account is permanent and cannot be undone.</span>
-      </label>
-      <p id="delete-confirm-message" class="profile-message" role="status"></p>
-      <div class="dialog-actions">
-        <button id="cancel-delete-account" type="button">Cancel</button>
-        <button id="send-delete-otp-btn" class="danger-btn" type="button">Send deletion OTP</button>
-      </div>
-    </div>
-
-    <form id="delete-step-otp" class="profile-subpanel" hidden autocomplete="off">
-      <div class="danger-card">
-        <h3>Confirm with OTP</h3>
-        <p>Enter the 6-character code sent to <strong id="delete-otp-email-display">your email</strong> to permanently delete your account.</p>
-      </div>
-      <label class="profile-otp-field" for="delete-otp-code">
-        6-character deletion code
-        <input id="delete-otp-code" class="profile-otp-input" maxlength="6" placeholder="A7K29P" autocomplete="one-time-code" required>
-      </label>
-      <div class="profile-otp-links">
-        <button id="delete-otp-resend" class="profile-link-btn" type="button">Resend code</button>
-        <button id="delete-otp-back" class="profile-link-muted" type="button">Go back</button>
-      </div>
-      <p id="delete-otp-message" class="profile-message" role="status"></p>
-      <div class="dialog-actions">
-        <button id="delete-otp-cancel" type="button">Cancel</button>
-        <button id="confirm-delete-btn" class="danger-btn" type="submit">Permanently delete account</button>
       </div>
     </form>
   </dialog>
@@ -670,129 +617,6 @@
       }
     }
     document.getElementById("sidebar-logout").addEventListener("click", logout);
-
-    // Delete account flow
-    const deleteDialog = document.getElementById("delete-account-dialog");
-    const deleteStepConfirm = document.getElementById("delete-step-confirm");
-    const deleteStepOtp = document.getElementById("delete-step-otp");
-    const deleteUnderstandCheck = document.getElementById("delete-understand-check");
-    const deleteConfirmMsg = document.getElementById("delete-confirm-message");
-    const deleteOtpMsg = document.getElementById("delete-otp-message");
-    const deleteOtpInput = document.getElementById("delete-otp-code");
-    const deleteOtpResendBtn = document.getElementById("delete-otp-resend");
-    let deleteOtpTimer = null;
-
-    function showDeleteStep(step) {
-      deleteStepConfirm.hidden = step !== "confirm";
-      deleteStepOtp.hidden = step !== "otp";
-    }
-
-    function startDeleteOtpCooldown(seconds = 60) {
-      window.clearInterval(deleteOtpTimer);
-      let remaining = seconds;
-      deleteOtpResendBtn.disabled = true;
-      deleteOtpResendBtn.textContent = `Resend code in ${remaining}s`;
-      deleteOtpTimer = window.setInterval(() => {
-        remaining -= 1;
-        if (remaining <= 0) {
-          window.clearInterval(deleteOtpTimer);
-          deleteOtpResendBtn.disabled = false;
-          deleteOtpResendBtn.textContent = "Resend code";
-          return;
-        }
-        deleteOtpResendBtn.textContent = `Resend code in ${remaining}s`;
-      }, 1000);
-    }
-
-    deleteDialog.addEventListener("close", () => {
-      window.clearInterval(deleteOtpTimer);
-    });
-
-    document.getElementById("open-delete-account").addEventListener("click", () => {
-      document.getElementById("delete-email-display").textContent = currentEmail || "your email";
-      document.getElementById("delete-otp-email-display").textContent = currentEmail || "your email";
-      deleteUnderstandCheck.checked = false;
-      deleteOtpInput.value = "";
-      setDialogMsg(deleteConfirmMsg, "");
-      setDialogMsg(deleteOtpMsg, "");
-      showDeleteStep("confirm");
-      deleteDialog.showModal();
-    });
-
-    document.getElementById("close-delete-account").addEventListener("click", () => deleteDialog.close());
-    document.getElementById("cancel-delete-account").addEventListener("click", () => deleteDialog.close());
-    document.getElementById("delete-otp-cancel").addEventListener("click", () => deleteDialog.close());
-    document.getElementById("delete-otp-back").addEventListener("click", () => {
-      window.clearInterval(deleteOtpTimer);
-      setDialogMsg(deleteConfirmMsg, "");
-      showDeleteStep("confirm");
-    });
-
-    deleteOtpInput.addEventListener("input", (event) => {
-      event.target.value = event.target.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 6);
-    });
-
-    async function sendDeleteAccountOtp() {
-      const result = await api("/api/auth/account/delete-otp/send", { method: "POST" });
-      deleteOtpInput.value = "";
-      setDialogMsg(deleteOtpMsg, result.message || "Confirmation code sent.", "success");
-      showDeleteStep("otp");
-      startDeleteOtpCooldown(60);
-      deleteOtpInput.focus();
-    }
-
-    document.getElementById("send-delete-otp-btn").addEventListener("click", async (event) => {
-      const btn = event.currentTarget;
-      if (!deleteUnderstandCheck.checked) {
-        return setDialogMsg(deleteConfirmMsg, "Please confirm that you understand this action is permanent.", "error");
-      }
-      btn.disabled = true;
-      setDialogMsg(deleteConfirmMsg, "Sending confirmation OTP…", "info");
-      try {
-        await sendDeleteAccountOtp();
-      } catch (error) {
-        setDialogMsg(deleteConfirmMsg, error.message || "Unable to send deletion OTP.", "error");
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    deleteOtpResendBtn.addEventListener("click", async () => {
-      deleteOtpResendBtn.disabled = true;
-      deleteOtpResendBtn.textContent = "Sending…";
-      try {
-        await sendDeleteAccountOtp();
-      } catch (error) {
-        deleteOtpResendBtn.disabled = false;
-        deleteOtpResendBtn.textContent = "Resend code";
-        setDialogMsg(deleteOtpMsg, error.message || "Unable to resend code.", "error");
-      }
-    });
-
-    deleteStepOtp.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const code = deleteOtpInput.value.trim().toUpperCase();
-      if (!/^[A-Z0-9]{6}$/.test(code)) {
-        return setDialogMsg(deleteOtpMsg, "Please enter the 6-character deletion code.", "error");
-      }
-      const btn = document.getElementById("confirm-delete-btn");
-      btn.disabled = true;
-      setDialogMsg(deleteOtpMsg, "Deleting account…", "info");
-      try {
-        const result = await api("/api/auth/account/delete", {
-          method: "POST",
-          body: JSON.stringify({ code })
-        });
-        window.clearInterval(deleteOtpTimer);
-        setDialogMsg(deleteOtpMsg, result.message || "Account deleted. Redirecting…", "success");
-        setTimeout(() => {
-          window.location.href = "index.html";
-        }, 700);
-      } catch (error) {
-        setDialogMsg(deleteOtpMsg, error.message || "Unable to delete account.", "error");
-        btn.disabled = false;
-      }
-    });
     const dashboard = document.querySelector(".dashboard");
     const sidebarToggle = document.getElementById("sidebar-toggle");
     function closeMobileSidebar() {
