@@ -86,6 +86,7 @@ def clear_session_cookies(response: Response) -> None:
         settings.access_cookie_name,
         settings.refresh_cookie_name,
         settings.reset_cookie_name,
+        "beevolve_svc_grant",
     ):
         response.delete_cookie(name, path="/")
 

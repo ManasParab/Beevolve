@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+httpx
+pytest
+pytest-asyncio
+python-multipart
+psutil
+duckduckgo-search
+python-dotenv

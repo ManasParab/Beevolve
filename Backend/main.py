@@ -13,6 +13,8 @@ from config import settings
 from database import get_db
 from routes.auth import router as auth_router
 from routes.payments import router as payments_router
+from routes.resume_architect import router as resume_architect_router
+from routes.services import router as services_router
 from routes.subscriptions import router as subscriptions_router
 from routes.webhooks import router as webhooks_router
 
@@ -44,6 +46,8 @@ app = FastAPI(
 origins = [
     "http://127.0.0.1:5500",
     "http://localhost:5500",
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
 ]
 parsed_frontend = urlparse(settings.frontend_url)
 if parsed_frontend.scheme and parsed_frontend.netloc:
@@ -88,7 +92,9 @@ async def security_and_origin_guard(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
-    if request.url.path.startswith(("/api/auth", "/api/payments", "/api/subscriptions/me")):
+    if request.url.path.startswith(
+        ("/api/auth", "/api/payments", "/api/subscriptions/me", "/api/services", "/api/user", "/services/")
+    ):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
 
@@ -96,6 +102,8 @@ app.include_router(auth_router)
 app.include_router(payments_router)
 app.include_router(webhooks_router)
 app.include_router(subscriptions_router)
+app.include_router(services_router)
+app.include_router(resume_architect_router)
 
 
 @app.get("/")
