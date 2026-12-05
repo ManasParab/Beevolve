@@ -1,0 +1,17 @@
+# Environment secrets (NEVER commit real credentials)
+.env
+*.env
+!.env.example
+Backend/.env
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/

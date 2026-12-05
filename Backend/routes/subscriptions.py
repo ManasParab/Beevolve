@@ -6,6 +6,7 @@ import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+import _pg_bootstrap  # noqa: F401
 import psycopg
 from pydantic import BaseModel
 import razorpay
@@ -110,7 +111,7 @@ def create_subscription(
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Razorpay is not configured.",
+            detail="Payment service is currently unavailable.",
         )
 
     plan_uuid = _parse_optional_uuid(data.plan_id)

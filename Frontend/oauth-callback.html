@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="no-referrer">
 <title>Beevolve — Signing in</title>
 <link rel="stylesheet" href="css/styles.css">
 </head>
@@ -17,12 +18,19 @@
 <script>
 (async () => {
   const status = document.getElementById("status");
-  const API_BASE = "http://127.0.0.1:8000";
+  const API_BASE =
+    window.BEEVOLVE_API_BASE ||
+    (!window.location.hostname || ["127.0.0.1", "localhost"].includes(window.location.hostname)
+      ? `http://${window.location.hostname || "127.0.0.1"}:8000`
+      : window.location.origin);
 
   try {
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const accessToken = hash.get("access_token");
     const refreshToken = hash.get("refresh_token");
+    if (window.location.hash) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
 
     if (!accessToken) {
       throw new Error("The authentication response did not contain a valid session.");

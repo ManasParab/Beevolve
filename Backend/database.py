@@ -1,24 +1,18 @@
 """Direct PostgreSQL connection helpers using pure-Python psycopg."""
 
 from collections.abc import Generator
-import glob
+import logging
 import os
 
 from fastapi import HTTPException, status
 
-# On Windows, help pure-Python psycopg locate PostgreSQL's libpq.dll automatically
-# without triggering Application Control blocks on bundled binary wheels.
-if os.name == "nt":
-    for pg_bin in sorted(glob.glob(r"C:\Program Files\PostgreSQL\*\bin"), reverse=True):
-        if os.path.isdir(pg_bin):
-            os.environ["PATH"] = pg_bin + os.pathsep + os.environ.get("PATH", "")
-            if hasattr(os, "add_dll_directory"):
-                os.add_dll_directory(pg_bin)
-
-import psycopg  # noqa: E402
-from psycopg.rows import dict_row  # noqa: E402
+import _pg_bootstrap  # noqa: F401
+import psycopg
+from psycopg.rows import dict_row
 
 from config import settings  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 
 def normalized_dsn() -> str:
@@ -36,12 +30,10 @@ def open_connection() -> psycopg.Connection:
     try:
         return psycopg.connect(normalized_dsn(), row_factory=dict_row)
     except (psycopg.OperationalError, psycopg.ProgrammingError) as exc:
+        logger.exception("PostgreSQL connection error")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Unable to connect to PostgreSQL. Verify PostgreSQL is running and "
-                "DATABASE_URL in Backend/.env starts with postgresql://..."
-            ),
+            detail="Database service is temporarily unavailable. Please try again shortly.",
         ) from exc
 
 

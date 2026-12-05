@@ -1,6 +1,7 @@
 app:
   name: "BeEvolve API"
   version: "2.0.0"
+  enable_api_docs: false
 
 auth:
   jwt_algorithm: "HS256"
@@ -9,7 +10,7 @@ auth:
   password_reset_expire_minutes: 30
   oauth_state_expire_minutes: 10
   bcrypt_rounds: 12
-  require_email_verification: false
+  require_email_verification: true
   login_max_attempts: 5
   login_lockout_seconds: 600
   access_cookie_name: "beevolve_access"

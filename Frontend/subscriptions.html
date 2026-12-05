@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Beevolve - Services</title>
   <link rel="stylesheet" href="css/styles.css">
 
@@ -294,15 +295,11 @@
   </main>
 
   <script>
-    /*
-      TEMPORARY PAYMENT MODE
-
-      "one_time"    = original checkout.html flow
-      "subscription" = recurring subscription API flow
-
-      Keep this on "one_time" until Priyal's setup is ready.
-    */
-    const API_BASE = "http://127.0.0.1:8000";
+    const API_BASE =
+      window.BEEVOLVE_API_BASE ||
+      (!window.location.hostname || ["127.0.0.1", "localhost"].includes(window.location.hostname)
+        ? `http://${window.location.hostname || "127.0.0.1"}:8000`
+        : window.location.origin);
     const PAYMENT_MODE = "one_time";
 
     async function loadPlansFromDatabase() {

@@ -20,6 +20,7 @@ class Settings:
     razorpay_mode: str
     app_name: str
     app_version: str
+    enable_api_docs: bool
     database_url: str
 
     jwt_secret_key: str
@@ -156,6 +157,10 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         razorpay_mode=expected_mode,
         app_name=str(app_cfg.get("name", "BeEvolve API")),
         app_version=str(app_cfg.get("version", "2.0.0")),
+        enable_api_docs=_env_bool(
+            "ENABLE_API_DOCS",
+            bool(app_cfg.get("enable_api_docs", False)),
+        ),
         database_url=database_url,
         jwt_secret_key=jwt_secret_key,
         jwt_refresh_secret_key=jwt_refresh_secret_key,

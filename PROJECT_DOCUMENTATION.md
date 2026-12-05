@@ -77,7 +77,9 @@ PostgreSQL Database (beevolve_auth on localhost:5432)
 | `POST /api/auth/google` | `google_id_token_login` | Direct API/Postman login endpoint that accepts a Google `id_token`, verifies it, upserts the user, and sets HttpOnly cookies. |
 | `GET /api/auth/oauth/microsoft` | `microsoft_oauth` | Returns HTTP `501` explaining Microsoft OAuth is not configured after removing Supabase. |
 | `GET /api/auth/profile` | `profile` | Returns the logged-in user's profile row (`id`, `email`, `full_name`, `mobile`, `role`, timestamps) from `public.users`. |
-| `PUT /api/auth/profile` | `update_profile` | Validates Indian mobile & uniqueness (`409` on duplicate email/mobile) and updates `email`, `full_name`, and `mobile` in `public.users`. |
+| `PUT /api/auth/profile` | `update_profile` | Validates Indian mobile & uniqueness (`409` on duplicate mobile) and updates `full_name` and `mobile` in `public.users`. Rejects direct email changes (`400`) so email updates always go through OTP verification. |
+| `POST /api/auth/profile/email-otp/send` | `send_profile_email_otp` | Validates the new email isn't already in use (`409`), enforces resend cooldown, stores a salted OTP scoped to `email_change:<new_email>` in `otp_verifications`, and emails the 6-character code to the new address. |
+| `POST /api/auth/profile/email-otp/verify` | `verify_profile_email_otp` | Verifies the 6-character OTP for the requested new email, updates `users.email` & `email_verified = TRUE` in PostgreSQL, deletes the OTP, logs `email_changed`, and refreshes the `beevolve_access` session cookie. |
 
 ---
 
@@ -126,9 +128,9 @@ PostgreSQL Database (beevolve_auth on localhost:5432)
 
 | File | What it does (in simple words) |
 | :--- | :--- |
-| **`Frontend/index.html`** | Main login & signup screen: Login tab, Create Account tab (Name, Mobile, Email, Password, Confirm Password, Terms checkbox), Forgot Password form, Gmail 6-character OTP verification box, and Continue with Google button. |
-| **`Frontend/js/auth.js`** | Frontend controller for `index.html`. Validates forms in the browser, sends `fetch(..., { credentials: "include" })` requests to `http://127.0.0.1:8000/api/auth/*`, manages OTP cooldown timer, handles Google OAuth redirects/errors, and redirects signed-in users to `dashboard.html`. |
-| **`Frontend/dashboard.html`** | Protected user workspace. Calls `/api/auth/me`, `/api/subscriptions/me`, and `/api/auth/profile` on load; displays purchased services (`Career Toolkit`, etc.), lets users edit and save their name/email/mobile (`PUT /api/auth/profile`), provides Resume Builder / Interview Prep / Notes Taker workspace cards, and handles Logout. |
+| **`Frontend/index.html`** | Main login & signup screen: Login tab, Create Account tab (Name, Mobile, Email, Password, Confirm Password, Terms checkbox), Forgot Password form, direct Gmail 6-character OTP verification screen (`#panel-verify`), and Continue with Google button. |
+| **`Frontend/js/auth.js`** | Frontend controller for `index.html`. Validates forms in the browser, sends `fetch(..., { credentials: "include" })` requests to the Beevolve backend API, auto-sends OTP immediately after registration with a 60s resend countdown, handles Google OAuth redirects/errors, and redirects signed-in users to `dashboard.html`. |
+| **`Frontend/dashboard.html`** | Protected user workspace. Calls `/api/auth/me` (with transparent `/api/auth/refresh` recovery), `/api/subscriptions/me`, and `/api/auth/profile`; displays purchased services (`Career Toolkit`, etc.); lets users edit profile with an explicit confirmation step for name/mobile changes and direct OTP verification (`/api/auth/profile/email-otp/*`) for email changes; and handles Logout. |
 | **`Frontend/subscriptions.html`** | Catalog of paid services (`Career Toolkit`, `Portfolio Review`, `Career Roadmap`). Dynamically fetches live prices and plan IDs from `GET /api/subscriptions/plans` (`mst_plan`) so changing a price in PostgreSQL updates the page immediately. |
 | **`Frontend/checkout.html`** | Payment screen. Fetches live pricing from `GET /api/subscriptions/plans` and supports both **One-Time Payment** (`/api/payments/create-order` + Razorpay popup + `/api/payments/verify`) and optional **Autopay** (`/api/subscriptions/create` redirect). |
 | **`Frontend/reset-password.html`** | Redesigned BeEvolve-themed password reset form reached from the email link (`?token=...`), with password visibility toggles and live strength meter. Sends the reset token once to `/api/auth/oauth/exchange` to receive an HttpOnly `beevolve_reset` cookie, then posts the new password to `/api/auth/update-password`. |

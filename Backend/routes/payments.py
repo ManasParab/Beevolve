@@ -6,6 +6,7 @@ import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+import _pg_bootstrap  # noqa: F401
 import psycopg
 from pydantic import BaseModel, Field
 import razorpay
@@ -52,7 +53,7 @@ def create_order(
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Razorpay is not configured in Backend/.env.",
+            detail="Payment service is currently unavailable.",
         )
 
     plan_uuid = None
@@ -195,8 +196,12 @@ def create_order(
         )
     conn.commit()
 
-    razorpay_order["key_id"] = settings.razorpay_key_id
-    return razorpay_order
+    return {
+        "id": razorpay_order["id"],
+        "amount": razorpay_order["amount"],
+        "currency": razorpay_order["currency"],
+        "key_id": settings.razorpay_key_id,
+    }
 
 
 @router.post("/verify")
@@ -209,7 +214,7 @@ def verify_payment(
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Razorpay is not configured in Backend/.env.",
+            detail="Payment service is currently unavailable.",
         )
 
     with conn.cursor() as cur:

@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Beevolve — Sign in</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -120,7 +121,7 @@
             <label for="login-email">Work email</label>
             <div class="input-wrap">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h13A2.5 2.5 0 0 1 21 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/><path d="m3.5 6 8 6.5 8-6.5"/></svg>
-              <input type="email" id="login-email" placeholder="hi@yourcompany.com" required>
+              <input type="email" id="login-email" placeholder="hi@yourcompany.com" autocomplete="email" required>
             </div>
           </div>
 
@@ -128,7 +129,7 @@
             <label for="login-pass">Password</label>
             <div class="input-wrap">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/><path d="M8 10.5V7.8a4 4 0 1 1 8 0v2.7"/></svg>
-              <input type="password" id="login-pass" placeholder="••••••••••" required>
+              <input type="password" id="login-pass" placeholder="••••••••••" autocomplete="current-password" required>
               <button type="button" class="toggle-visibility" aria-label="Show password">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
@@ -202,7 +203,7 @@
             <label for="reg-pass">Password</label>
             <div class="input-wrap">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/><path d="M8 10.5V7.8a4 4 0 1 1 8 0v2.7"/></svg>
-              <input type="password" id="reg-pass" placeholder="Create a password" required>
+              <input type="password" id="reg-pass" placeholder="Create a password" autocomplete="new-password" required>
               <button type="button" class="toggle-visibility" aria-label="Show password">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
@@ -256,21 +257,45 @@
       <!-- VERIFY -->
       <div id="panel-verify" style="display:none;">
         <div class="headline">
-          <div class="eyebrow">Almost there</div>
-          <h2>Verify your account</h2>
-          <p>Click below and we'll email you a verification link.</p>
+          <div class="eyebrow">Email verification</div>
+          <h2>Enter OTP to verify your account</h2>
+          <p id="verify-subtitle">We've sent a 6-character code to <strong id="verify-email-display">your email</strong>.</p>
         </div>
 
-        <div id="verify-choice-row" class="social-row" style="grid-template-columns:1fr;">
-          <button class="social-btn" type="button" id="verify-choice-email">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h13A2.5 2.5 0 0 1 21 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/><path d="m3.5 6 8 6.5 8-6.5"/></svg>
-            Verify with email
+        <form id="verify-otp-form" autocomplete="off">
+          <div class="field">
+            <label for="email-otp-code">6-character verification code</label>
+            <div class="input-wrap">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M12 2 4 5.5v6.2c0 5.1 3.4 9.7 8 10.8 4.6-1.1 8-5.7 8-10.8V5.5L12 2Z"/>
+                <path d="m9 12 2 2 4-4"/>
+              </svg>
+              <input
+                type="text"
+                id="email-otp-code"
+                class="otp-input"
+                maxlength="6"
+                autocomplete="one-time-code"
+                inputmode="text"
+                placeholder="A7K29P"
+                required
+              >
+            </div>
+            <div class="hint" id="verify-otp-hint">Code expires in 10 minutes.</div>
+          </div>
+
+          <button type="submit" class="btn-primary" id="verify-email-otp-btn">
+            Verify &amp; continue
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M5 12h14M13 5l7 7-7 7"/>
+            </svg>
           </button>
-        </div>
+        </form>
 
-        <p class="hint" id="verify-resend-hint" style="display:none; margin-top:14px; text-align:center;">
-          Didn't get it? <a href="#" class="link-amber" id="verify-resend">Resend email</a>
-        </p>
+        <div class="verify-actions-row">
+          <button type="button" class="verify-link-btn" id="verify-resend">Resend code</button>
+          <a href="#" class="verify-link-muted" id="verify-back-login">Back to sign in</a>
+        </div>
       </div>
 
       <p class="form-foot-note">Authentication and user data are securely handled by the Beevolve backend.</p>
