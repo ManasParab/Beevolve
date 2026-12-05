@@ -158,6 +158,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         app_name=str(app_cfg.get("name", "BeEvolve API")),
         app_version=str(app_cfg.get("version", "2.0.0")),
         enable_api_docs=_env_bool(
+            env,
             "ENABLE_API_DOCS",
             bool(app_cfg.get("enable_api_docs", False)),
         ),
