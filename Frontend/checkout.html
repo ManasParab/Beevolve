@@ -125,9 +125,19 @@
         planId = matched.plan_id;
         autopayPlanId = autopayPlan ? autopayPlan.plan_id : null;
         document.getElementById("service-name").textContent = matched.name;
-        document.getElementById("service-price").textContent =
-          `Rs. ${matched.amount_rupees} / one time`;
+        const updateDisplayedPrice = () => {
+          const useAutopay = Boolean(autopayCheckbox?.checked && autopayPlan);
+          const priceRupees = useAutopay ? autopayPlan.amount_rupees : matched.amount_rupees;
+          const intervalLabel = useAutopay ? "/ month" : "/ one time";
+          document.getElementById("service-price").textContent =
+            `Rs. ${priceRupees} ${intervalLabel}`;
+        };
         autopayCheckbox.disabled = !autopayPlan || !autopayPlan.autopay_enabled;
+        if (autopayCheckbox.disabled) {
+          autopayCheckbox.checked = false;
+        }
+        updateDisplayedPrice();
+        autopayCheckbox.addEventListener("change", updateDisplayedPrice);
         document.getElementById("autopay-status").textContent = !autopayPlan
           ? "A monthly billing plan is not configured for this service in PostgreSQL."
           : `Rs. ${autopayPlan.amount_rupees} / month. ${
@@ -177,9 +187,9 @@
     try {
       // Autopay selected: create a recurring Razorpay subscription
       if (autopayCheckbox?.checked) {
-        if (!planId) {
+        if (!autopayPlanId) {
           throw new Error(
-            "Plan ID is missing. Please return to services and try again."
+            "Autopay plan ID is missing. Please return to services and try again."
           );
         }
 
@@ -201,8 +211,26 @@
           throw new Error(result.detail || "Unable to start Autopay.");
         }
 
-        if (!result.success || !result.short_url) {
-          throw new Error("Autopay checkout link was not returned.");
+        if (!result.success || (!result.subscription_id && !result.short_url)) {
+          throw new Error("Autopay checkout details were not returned.");
+        }
+
+        if (result.key_id && result.subscription_id && typeof Razorpay === "function") {
+          const razorpay = new Razorpay({
+            key: result.key_id,
+            subscription_id: result.subscription_id,
+            name: "Beevolve",
+            description: `${service} (Monthly Autopay)`,
+            handler: verifySubscription,
+            modal: {
+              ondismiss: function () {
+                button.disabled = false;
+                button.firstChild.textContent = "Continue to payment ";
+              }
+            }
+          });
+          razorpay.open();
+          return;
         }
 
         window.location.assign(result.short_url);
@@ -252,9 +280,17 @@
   });
 
 
+    async function verifySubscription(payment) {
+      await verifyCheckoutEndpoint("/api/subscriptions/verify", payment, "Unable to verify Autopay subscription right now.");
+    }
+
     async function verifyPayment(payment) {
+      await verifyCheckoutEndpoint("/api/payments/verify", payment, "Unable to verify payment right now.");
+    }
+
+    async function verifyCheckoutEndpoint(endpoint, payment, fallbackError) {
       try {
-        const response = await fetch(`${API_BASE}/api/payments/verify`, {
+        const response = await fetch(`${API_BASE}${endpoint}`, {
           method: "POST",
           credentials: "include",
           headers: {"Content-Type": "application/json"},
@@ -262,7 +298,7 @@
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(result.detail || result.message || "Payment verification failed.");
+          throw new Error(result.detail || result.message || fallbackError);
         }
         alert(result.message || "Payment processed.");
         if (result.success) {
@@ -272,7 +308,7 @@
         button.disabled = false;
         button.firstChild.textContent = "Continue to payment ";
       } catch (err) {
-        alert(err.message || "Unable to verify payment right now.");
+        alert(err.message || fallbackError);
         button.disabled = false;
         button.firstChild.textContent = "Continue to payment ";
       }

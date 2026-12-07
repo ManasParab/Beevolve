@@ -89,6 +89,17 @@ pgAdmin's Query Tool. It updates only the identified Premium plan's
 legacy `RAZORPAY_PLAN_ID` environment variable is not used by the current
 subscription route.
 
+### PostgreSQL Setup Order (Fresh Database)
+
+Run these SQL scripts in order against your PostgreSQL database (`beevolve_auth`):
+
+1. `database/02_beevolve_postgres_standalone.sql` — creates all 14 core tables, triggers, Razorpay business functions, and base products/plans (`Career Toolkit`, `Portfolio Review`, `Career Roadmap`, `Beevolve Premium Plan`).
+2. `database/04_razorpay_environment_plan_ids.sql` — ensures `provider_plan_id_test` and `provider_plan_id_live` columns and unique indexes exist on `mst_plan` (safe to re-run on existing DBs).
+3. `database/04_resume_architect_pg.sql` — seeds `Resume Architect` product/plan and creates `resume_feature_limits`, `resumes`, `resume_downloads`, and `service_launch_tokens`.
+4. `database/05_seed_beevolve_premium_test_plan.sql` — after replacing `REPLACE_WITH_MATCHING_PLAN_TEST_ID` with your Razorpay Test Mode INR 1 monthly Plan ID, sets `provider_plan_id_test` on `Beevolve Premium Plan`.
+
+For Razorpay Autopay webhooks in Test Mode (`APP_ENV=development`), configure a webhook URL pointing to `<PUBLIC_TUNNEL_URL>/api/webhooks/razorpay` with secret matching `RAZORPAY_TEST_WEBHOOK_SECRET` and subscribe to `payment.authorized`, `payment.failed`, `payment.captured`, `subscription.authenticated`, `subscription.activated`, `subscription.pending`, `subscription.halted`, `subscription.charged`, `subscription.cancelled`, and `subscription.completed`. Checkout also verifies Autopay authorizations synchronously via `POST /api/subscriptions/verify` when returning from the Razorpay modal.
+
 The registered user's email is stored in PostgreSQL and available to the
 authenticated backend, but payment confirmation does not currently generate
 an invoice or send invoice emails. SMTP configuration is currently used for

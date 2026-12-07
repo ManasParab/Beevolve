@@ -359,7 +359,10 @@
           const oneTimePlan = productPlans.find(plan => plan.plan_interval !== "monthly")
             || productPlans[0];
           const monthlyPlan = productPlans.find(plan => plan.plan_interval === "monthly");
-          priceEl.innerHTML = `Rs. ${oneTimePlan.amount_rupees} <small>/ one time</small>`;
+          const billingSuffix = oneTimePlan.plan_interval === "monthly" && oneTimePlan.autopay_enabled
+            ? "/ month"
+            : "/ one time";
+          priceEl.innerHTML = `Rs. ${oneTimePlan.amount_rupees} <small>${billingSuffix}</small>`;
           button.dataset.amount = String(oneTimePlan.amount_rupees);
           button.dataset.planId = oneTimePlan.plan_id;
           button.dataset.autopayPlanId = monthlyPlan ? monthlyPlan.plan_id : "";

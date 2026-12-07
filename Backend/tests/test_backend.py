@@ -537,6 +537,20 @@ class FakeCursor:
                     return
             return
 
+        if "FROM public.orders WHERE id = %s AND user_id = %s" in q:
+            oid, uid = str(params[0]), str(params[1])
+            o = self.store.orders.get(oid)
+            if o and o["user_id"] == uid:
+                self._one = dict(o)
+            return
+
+        if "UPDATE public.orders SET payment_status = 'submitted' WHERE id = %s AND user_id = %s" in q:
+            oid, uid = str(params[0]), str(params[1])
+            o = self.store.orders.get(oid)
+            if o and o["user_id"] == uid:
+                o["payment_status"] = "submitted"
+            return
+
         if "UPDATE public.orders SET payment_status = 'submitted'" in q:
             poid = params[0]
             for o in self.store.orders.values():
@@ -611,6 +625,53 @@ class FakeCursor:
 
         if "SELECT public.apply_subscription_charged(" in q:
             self.store.function_calls.append(("apply_subscription_charged", params))
+            order_id = str(params[0])
+            order = self.store.orders.get(order_id)
+            if order:
+                order["order_status"] = "placed"
+                order["payment_status"] = "credited"
+                order["provider_order_id"] = order["provider_order_id"] or params[3]
+                for item in self.store.order_items:
+                    if item["order_id"] == order_id:
+                        pl = self.store.plans[item["plan_id"]]
+                        existing = next(
+                            (
+                                s
+                                for s in self.store.subscriptions.values()
+                                if s.get("provider_subscription_id") == params[1]
+                            ),
+                            None,
+                        )
+                        now = params[5] or datetime.now(timezone.utc)
+                        expires_at = params[6] or (now + timedelta(days=pl["duration_days"]))
+                        if existing:
+                            existing["subscription_status"] = "active"
+                            existing["expires_at"] = max(existing["expires_at"], expires_at)
+                            existing["next_charge_at"] = params[7]
+                            existing["auth_status"] = "active"
+                            existing["auto_renew"] = True
+                        else:
+                            sub_id = str(uuid.uuid4())
+                            self.store.subscriptions[sub_id] = {
+                                "id": sub_id,
+                                "user_id": order["user_id"],
+                                "product_id": pl["product_id"],
+                                "plan_id": pl["id"],
+                                "order_id": order_id,
+                                "subscription_status": "active",
+                                "starts_at": now,
+                                "expires_at": expires_at,
+                                "auto_renew": True,
+                                "provider_subscription_id": params[1],
+                                "auth_status": "active",
+                                "next_charge_at": params[7],
+                                "created_date": now,
+                                "status": "active",
+                            }
+            return
+
+        if "DELETE FROM public.webhook_events WHERE event_id = %s" in q:
+            self.store.webhook_events.pop(params[0], None)
             return
 
         if "SELECT public.apply_subscription_status(" in q:
@@ -724,6 +785,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
             "/api/payments/create-order",
             "/api/payments/verify",
             "/api/subscriptions/create",
+            "/api/subscriptions/verify",
             "/api/subscriptions/me",
             "/api/subscriptions/access/{product_id}",
             "/api/webhooks/razorpay",
@@ -1264,6 +1326,123 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                 100,
             ),
         )
+
+    def test_07_subscription_verify_and_dashboard_visibility(self) -> None:
+        reg = auth_routes.register_user(
+            auth_routes.RegisterRequest(
+                name="Autopay User",
+                email="autopay@example.com",
+                mobile="9876543219",
+                password="Password@1",
+                confirm_password="Password@1",
+            ),
+            self.conn,
+        )
+        uid = reg["user_id"]
+        premium_plan = self.store.plans["f2abd14c-a2af-422c-95aa-01a1502dde9c"]
+        premium_plan["provider_plan_id_test"] = "plan_test_premium"
+
+        with patch.object(sub_routes, "client") as mock_rzp:
+            mock_rzp.plan.fetch.return_value = {
+                "id": "plan_test_premium",
+                "item": {"amount": 100, "currency": "INR"},
+            }
+            mock_rzp.subscription.create.return_value = {
+                "id": "sub_verify_1",
+                "short_url": "https://rzp.io/i/sub_verify_1",
+                "status": "created",
+            }
+            created = sub_routes.create_subscription(
+                sub_routes.SubscriptionRequest(
+                    plan_id=premium_plan["id"],
+                    service="Beevolve Premium Plan",
+                ),
+                user_id=uid,
+                conn=self.conn,
+            )
+            self.assertTrue(created["key_id"].startswith("rzp_test_"))
+            order_id = created["order_id"]
+
+            # Invalid signature returns success=False without activating
+            mock_rzp.utility.verify_subscription_payment_signature.side_effect = Exception("bad sig")
+            bad = sub_routes.verify_subscription(
+                sub_routes.SubscriptionVerification(
+                    razorpay_payment_id="pay_sub_1",
+                    razorpay_subscription_id="sub_verify_1",
+                    razorpay_signature="bad",
+                ),
+                user_id=uid,
+                conn=self.conn,
+            )
+            self.assertFalse(bad["success"])
+            self.assertEqual(len(self.store.subscriptions), 0)
+
+            # Valid signature + captured payment activates subscription immediately
+            mock_rzp.utility.verify_subscription_payment_signature.side_effect = None
+            mock_rzp.subscription.fetch.return_value = {
+                "id": "sub_verify_1",
+                "status": "active",
+                "notes": {"order_id": order_id},
+                "current_end": 1_800_000_000,
+                "charge_at": 1_800_000_000,
+            }
+            mock_rzp.payment.fetch.return_value = {
+                "id": "pay_sub_1",
+                "order_id": "order_rzp_sub_1",
+                "invoice_id": "inv_sub_1",
+                "amount": 100,
+                "status": "captured",
+                "method": "upi",
+                "created_at": 1_790_000_000,
+            }
+            mock_rzp.invoice.fetch.return_value = {
+                "id": "inv_sub_1",
+                "subscription_id": "sub_verify_1",
+                "order_id": "order_rzp_sub_1",
+                "payment_id": "pay_sub_1",
+            }
+
+            verified = sub_routes.verify_subscription(
+                sub_routes.SubscriptionVerification(
+                    razorpay_payment_id="pay_sub_1",
+                    razorpay_subscription_id="sub_verify_1",
+                    razorpay_signature="valid_sig",
+                ),
+                user_id=uid,
+                conn=self.conn,
+            )
+            self.assertTrue(verified["success"])
+
+        subs = sub_routes.get_my_subscriptions(user_id=uid, conn=self.conn)
+        self.assertEqual(len(subs["subscriptions"]), 1)
+        sub_row = subs["subscriptions"][0]
+        self.assertEqual(sub_row["product_name"], "Beevolve Premium Plan")
+        self.assertEqual(sub_row["subscription_status"], "active")
+        self.assertTrue(sub_row["auto_renew"])
+        self.assertEqual(sub_row["auth_status"], "active")
+        self.assertIsNotNone(sub_row["next_charge_at"])
+
+        access = sub_routes.check_product_access(
+            uuid.UUID(sub_row["product_id"]), user_id=uid, conn=self.conn
+        )
+        self.assertTrue(access["has_access"])
+
+    def test_08_webhook_list_notes_and_backend_origin_allowed(self) -> None:
+        # Razorpay sends notes=[] when empty; dispatch_event must raise RuntimeError, not AttributeError.
+        with self.assertRaisesRegex(RuntimeError, "missing required IDs"):
+            webhook_routes.dispatch_event(
+                self.conn,
+                "subscription.charged",
+                {
+                    "payload": {
+                        "subscription": {"entity": {"id": "sub_no_notes", "notes": []}},
+                        "payment": {"entity": {"id": "pay_no_notes", "amount": 100}},
+                    }
+                },
+            )
+
+        # Configured backend_url origin must be permitted in main.origins for same-origin service POSTs.
+        self.assertIn("http://127.0.0.1:8000", main.origins)
 
 
 if __name__ == "__main__":

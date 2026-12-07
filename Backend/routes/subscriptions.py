@@ -8,12 +8,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 import _pg_bootstrap  # noqa: F401
 import psycopg
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import razorpay
 
 from config import settings
 from database import get_db
 from routes.auth import get_current_user_id
+from routes.webhooks import epoch_to_dt
 
 router = APIRouter(prefix="/api/subscriptions", tags=["Subscriptions"])
 logger = logging.getLogger(__name__)
@@ -34,6 +35,12 @@ RAZORPAY_PLAN_COLUMN = (
 class SubscriptionRequest(BaseModel):
     plan_id: str | None = None
     service: str | None = None
+
+
+class SubscriptionVerification(BaseModel):
+    razorpay_payment_id: str = Field(min_length=1)
+    razorpay_subscription_id: str = Field(min_length=1)
+    razorpay_signature: str = Field(min_length=1)
 
 
 def _parse_optional_uuid(raw_value: str | None) -> str | None:
@@ -259,6 +266,174 @@ def create_subscription(
         "subscription_id": subscription.get("id"),
         "short_url": subscription.get("short_url"),
         "status": subscription.get("status"),
+        "key_id": settings.razorpay_key_id,
+    }
+
+
+def _verify_payment_belongs_to_subscription(
+    payment: dict,
+    subscription_id: str,
+    payment_id: str,
+) -> None:
+    """Ensure the fetched Razorpay payment belongs to the verified subscription."""
+    invoice_id = payment.get("invoice_id")
+    if invoice_id:
+        invoice = client.invoice.fetch(invoice_id)
+        if invoice.get("subscription_id") != subscription_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payment subscription mismatch.",
+            )
+        if (
+            invoice.get("order_id")
+            and payment.get("order_id")
+            and invoice.get("order_id") != payment.get("order_id")
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payment order mismatch.",
+            )
+        return
+
+    invoices = (client.invoice.all({"subscription_id": subscription_id}) or {}).get("items") or []
+    if invoices and not any(
+        inv.get("payment_id") == payment_id
+        or (payment.get("order_id") and inv.get("order_id") == payment.get("order_id"))
+        for inv in invoices
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Payment does not match this subscription.",
+        )
+
+
+@router.post("/verify")
+def verify_subscription(
+    data: SubscriptionVerification,
+    user_id: str = Depends(get_current_user_id),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Verify Razorpay subscription checkout signature and capture status, then activate in PostgreSQL."""
+    if client is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payment service is currently unavailable.",
+        )
+
+    try:
+        client.utility.verify_subscription_payment_signature(data.model_dump())
+    except Exception:
+        return {
+            "success": False,
+            "message": "Subscription verification failed.",
+        }
+
+    try:
+        subscription = client.subscription.fetch(data.razorpay_subscription_id)
+        payment = client.payment.fetch(data.razorpay_payment_id)
+        _verify_payment_belongs_to_subscription(
+            payment,
+            data.razorpay_subscription_id,
+            data.razorpay_payment_id,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Unable to fetch Razorpay subscription %s or payment %s",
+            data.razorpay_subscription_id,
+            data.razorpay_payment_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to check the subscription status. Please try again.",
+        ) from exc
+
+    raw_notes = subscription.get("notes")
+    notes = raw_notes if isinstance(raw_notes, dict) else {}
+    order_uuid = _parse_optional_uuid(str(notes.get("order_id") or ""))
+    if not order_uuid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Subscription order reference is missing.",
+        )
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, user_id, amount, order_status, payment_status
+              FROM public.orders
+             WHERE id = %s
+               AND user_id = %s
+             LIMIT 1
+            """,
+            (order_uuid, user_id),
+        )
+        order = cur.fetchone()
+
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
+
+    try:
+        paid_amount = int(payment.get("amount", -1))
+    except (TypeError, ValueError):
+        paid_amount = -1
+
+    if order["order_status"] != "placed" and paid_amount != int(order["amount"]):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Payment amount mismatch.",
+        )
+
+    payment_status = payment.get("status")
+    if payment_status == "captured":
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT public.apply_subscription_charged(
+                  %s::uuid, %s::text, %s::text, %s::text, %s::integer,
+                  %s::timestamptz, %s::timestamptz, %s::timestamptz, %s::text
+                )
+                """,
+                (
+                    order_uuid,
+                    data.razorpay_subscription_id,
+                    data.razorpay_payment_id,
+                    payment.get("order_id"),
+                    paid_amount,
+                    epoch_to_dt(payment.get("created_at")),
+                    epoch_to_dt(subscription.get("current_end")),
+                    epoch_to_dt(subscription.get("charge_at")),
+                    payment.get("method"),
+                ),
+            )
+        conn.commit()
+        return {
+            "success": True,
+            "message": "Autopay subscription activated successfully!",
+        }
+
+    if payment_status == "authorized":
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE public.orders
+                   SET payment_status = 'submitted'
+                 WHERE id = %s
+                   AND user_id = %s
+                """,
+                (order_uuid, user_id),
+            )
+        conn.commit()
+        return {
+            "success": False,
+            "pending": True,
+            "message": "Autopay authorization is pending confirmation.",
+        }
+
+    return {
+        "success": False,
+        "message": "Subscription payment has not been captured.",
     }
 
 

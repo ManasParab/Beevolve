@@ -85,7 +85,8 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
                 )
 
     elif event_type == "subscription.charged":
-        notes = subscription.get("notes") or {}
+        raw_notes = subscription.get("notes")
+        notes = raw_notes if isinstance(raw_notes, dict) else {}
         order_id = notes.get("order_id")
         payment_id = payment.get("id")
         if not order_id or not payment_id or not subscription.get("id"):
@@ -104,7 +105,7 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
                     subscription["id"],
                     payment_id,
                     payment.get("order_id"),
-                    int(payment.get("amount", 0)),
+                    int(payment.get("amount") or 0),
                     epoch_to_dt(payment.get("created_at")),
                     epoch_to_dt(subscription.get("current_end")),
                     epoch_to_dt(subscription.get("charge_at")),

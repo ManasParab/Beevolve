@@ -49,11 +49,12 @@ origins = [
     "http://127.0.0.1:8000",
     "http://localhost:8000",
 ]
-parsed_frontend = urlparse(settings.frontend_url)
-if parsed_frontend.scheme and parsed_frontend.netloc:
-    frontend_origin = f"{parsed_frontend.scheme}://{parsed_frontend.netloc}"
-    if frontend_origin not in origins:
-        origins.append(frontend_origin)
+for configured_url in (settings.frontend_url, settings.backend_url):
+    parsed_url = urlparse(configured_url)
+    if parsed_url.scheme and parsed_url.netloc:
+        configured_origin = f"{parsed_url.scheme}://{parsed_url.netloc}"
+        if configured_origin not in origins:
+            origins.append(configured_origin)
 for extra_origin in os.getenv("CORS_ORIGINS", "").split(","):
     cleaned_origin = extra_origin.strip().rstrip("/")
     if cleaned_origin and cleaned_origin not in origins:
