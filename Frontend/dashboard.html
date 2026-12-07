@@ -267,6 +267,8 @@
           `${item.currency || plan.currency || "INR"} ${(Number(amountPaise) / 100).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
         const renewal = item.next_charge_at ? formatDate(item.next_charge_at) : "";
         const autoRenew = item.auto_renew === true ? "Enabled" : item.auto_renew === false ? "Disabled" : "Not available";
+        const slug = String(item?.mst_plan?.mst_product?.slug || "").toLowerCase();
+        const canLaunchResume = badgeClass === "active" && ["resume-architect", "career-toolkit", "beevolve-premium"].includes(slug);
         return `
           <article class="subscription-card">
             <h3>${escapeHtml(getSubscriptionName(item))}</h3>
@@ -277,9 +279,29 @@
               <div>Expires: <strong>${escapeHtml(formatDate(item.expires_at))}</strong></div>
               <div>Auto-renew: <strong>${escapeHtml(autoRenew)}</strong></div>
               ${renewal ? `<div>Next charge: <strong>${escapeHtml(renewal)}</strong></div>` : ""}
+              ${canLaunchResume ? `<div style="margin-top:10px;"><button type="button" class="profile-edit launch-service-btn" data-service="resume-architect" style="margin-top:0;width:auto;">Launch Resume Architect &rarr;</button></div>` : ""}
             </div>
           </article>`;
       }).join("")}</div>`;
+
+      document.querySelectorAll(".launch-service-btn").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const serviceSlug = btn.dataset.service;
+          btn.disabled = true;
+          const originalText = btn.innerHTML;
+          btn.textContent = "Generating encrypted link…";
+          try {
+            const res = await api(`/api/services/${encodeURIComponent(serviceSlug)}/launch`, {
+              method: "POST"
+            });
+            window.location.href = res.launch_url;
+          } catch (err) {
+            alert(err.message || "Unable to launch service.");
+            btn.disabled = false;
+            btn.innerHTML = originalText;
+          }
+        });
+      });
     }
 
     async function loadSubscriptions() {

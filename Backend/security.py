@@ -182,3 +182,37 @@ def hash_email_otp(otp: str) -> str:
     return hashlib.sha256(
         f"{settings.email_otp_pepper}:{normalized}".encode("utf-8")
     ).hexdigest()
+
+
+def _service_fernet():
+    """Return a Fernet cipher derived from SERVICE_LAUNCH_SECRET or JWT_SECRET_KEY."""
+    import base64
+    import os
+    from cryptography.fernet import Fernet
+
+    raw_secret = os.getenv("SERVICE_LAUNCH_SECRET", "").strip() or settings.jwt_secret_key
+    digest = hashlib.sha256(f"beevolve-svc:{raw_secret}".encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_service_launch_token(payload: dict) -> str:
+    """Encrypt a service launch payload into an opaque URL-safe Fernet token."""
+    import json
+
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return _service_fernet().encrypt(raw).decode("ascii")
+
+
+def decrypt_service_launch_token(token: str, *, ttl_seconds: int = 120) -> dict:
+    """Decrypt and validate a service launch Fernet token within ttl_seconds."""
+    import json
+    from cryptography.fernet import InvalidToken
+
+    try:
+        decrypted = _service_fernet().decrypt(token.encode("ascii"), ttl=ttl_seconds)
+        data = json.loads(decrypted.decode("utf-8"))
+    except (InvalidToken, ValueError, UnicodeDecodeError) as exc:
+        raise TokenError("Invalid or expired encrypted service link.") from exc
+    if not isinstance(data, dict) or not data.get("jti") or not data.get("uid") or not data.get("svc"):
+        raise TokenError("Malformed service launch token.")
+    return data
