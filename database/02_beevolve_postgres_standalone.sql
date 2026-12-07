@@ -22,13 +22,53 @@ CREATE OR REPLACE FUNCTION public.set_audit_fields()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  v_actor    UUID;
+  v_row_json JSONB;
+  v_fallback UUID;
 BEGIN
+  BEGIN
+    v_actor := NULLIF(current_setting('app.current_user_id', true), '')::UUID;
+  EXCEPTION WHEN OTHERS THEN
+    v_actor := NULL;
+  END;
+
   IF TG_OP = 'INSERT' THEN
+    IF NEW.created_by IS NULL THEN
+      v_fallback := v_actor;
+      IF v_fallback IS NULL THEN
+        IF TG_TABLE_NAME = 'users' THEN
+          v_fallback := NEW.id;
+        ELSE
+          v_row_json := to_jsonb(NEW);
+          BEGIN
+            v_fallback := COALESCE(
+              NULLIF(v_row_json ->> 'user_id', '')::UUID,
+              NULLIF(v_row_json ->> 'actor_user_id', '')::UUID
+            );
+          EXCEPTION WHEN OTHERS THEN
+            v_fallback := NULL;
+          END;
+        END IF;
+      END IF;
+      NEW.created_by := v_fallback;
+    END IF;
+    NEW.updated_by := COALESCE(NEW.updated_by, NEW.created_by);
     RETURN NEW;
   ELSE
     NEW.created_date := OLD.created_date;
     NEW.created_by   := OLD.created_by;
+    IF NEW.created_by IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM public.users WHERE id = NEW.created_by) THEN
+      NEW.created_by := NULL;
+    END IF;
+
     NEW.updated_date := NOW();
+    NEW.updated_by   := COALESCE(NEW.updated_by, v_actor, OLD.updated_by, NEW.created_by);
+    IF NEW.updated_by IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM public.users WHERE id = NEW.updated_by) THEN
+      NEW.updated_by := NULL;
+    END IF;
     RETURN NEW;
   END IF;
 END;
@@ -129,6 +169,10 @@ CREATE TABLE IF NOT EXISTS public.mst_plan (
   status           TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
   CONSTRAINT mst_plan_dates CHECK (start_date IS NULL OR end_date IS NULL OR end_date >= start_date)
 );
+
+ALTER TABLE public.mst_plan
+  ADD COLUMN IF NOT EXISTS provider_plan_id_test TEXT,
+  ADD COLUMN IF NOT EXISTS provider_plan_id_live TEXT;
 
 -- 3.5 orders
 CREATE TABLE IF NOT EXISTS public.orders (
