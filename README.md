@@ -68,71 +68,134 @@ Swagger:
 
     http://127.0.0.1:8000/docs
 
-### Payments
+## Razorpay setup and testing
 
-#### Monthly Autopay setup
+### 1. Prepare PostgreSQL
 
-The local regression suite and signed synthetic webhook tests cover checkout,
-duplicate protection, and renewal processing. Team testing still needs to
-confirm genuine Razorpay Test webhook delivery and signature verification,
-capture of the first recurring payment, and automatic renewal with the
-expected expiry and next billing date. Verify these without manually
-reconciling the test payments.
+For a fresh local database, run `database/02_beevolve_postgres_standalone.sql`,
+then `database/04_resume_architect_pg.sql` for Resume Architect. For an existing
+database, back it up and run only the applicable additive migrations below.
 
-For the normal local setup, serve the repository root on port 5500 and run
-FastAPI on port 8000. Use `127.0.0.1` consistently for both URLs. Set
-`FRONTEND_URL=http://127.0.0.1:5500/Frontend`,
-`BACKEND_URL=http://127.0.0.1:8000`, and `COOKIE_SECURE=false` for local HTTP.
-Keep your existing database connection and authentication settings.
-If the frontend server serves the `Frontend` directory itself, open
-`http://127.0.0.1:5500/index.html` and set
-`FRONTEND_URL=http://127.0.0.1:5500`. The configured frontend URL must resolve
-to the same directory as `reset-password.html` so emailed reset links work.
+1. `database/04_razorpay_environment_plan_ids.sql` if the mode-specific columns
+   or indexes are missing.
+2. `database/06_recurring_checkout_plans.sql` to add recurring-only plans while
+   retaining existing one-time plans and access periods.
+3. `database/08_recurring_checkout_reference.sql` to track and resume pending
+   Autopay checkouts.
 
-For an existing standalone `beevolve_auth`, take a backup and confirm the
-target database in pgAdmin. Apply only the additive migrations in this order:
-`04_razorpay_environment_plan_ids.sql`, then `06_recurring_checkout_plans.sql`.
-Apply `08_recurring_checkout_reference.sql` before using recurring checkout.
-It adds order metadata so unfinished Autopay checkout can be resumed safely.
-An older pending order without a stored provider reference requires review
-before another recurring enrollment is allowed for the same product.
-If Razorpay creation times out, keep the pending reservation. In Test Mode,
-find the subscription whose notes contain that exact local order ID. Confirm
-the same account, plan, amount and currency before backfilling
-`checkout_subscription_id` and `checkout_razorpay_mode` under the same
-user/product advisory lock. A created subscription can then be resumed. If
-Razorpay confirms that the request did not create a subscription and cannot
-still complete, support can mark only that unlinked, unpaid reservation
-`failed` under the same lock. An ambiguous timeout alone is insufficient
-evidence to release the reservation.
-The second migration leaves existing plans eligible for one-time checkout.
-Keep the ₹10 seed fixture in the isolated QA database. Add monthly rows to a
-teammate's local database only after agreeing on the prices for that database.
+`database/07_seed_local_test_monthly_plans.sql` is optional and restricted to
+`beevolve_autopay_test`. The older Premium-only seed `05` is optional for the
+legacy ₹1 monthly fixture. Use the provisioning command below for new plans.
 
-1. On your development database, apply the Razorpay environment Plan ID migration
-   if needed, then apply `database/06_recurring_checkout_plans.sql` followed by
-   `database/08_recurring_checkout_reference.sql`.
-2. Register the paid service in `mst_product` and configure its one-time plan
-   in `mst_plan` as usual. Keep existing plan prices and access periods intact.
-3. After monthly pricing is approved, add an active plan for the same product
-   with `recurring_only = TRUE`, `plan_interval = 'monthly'`, and the approved
-   amount in minor units, currency and access duration. Keep one active
-   recurring-only plan per product. An existing approved monthly plan can
-   retain its current checkout behavior and be linked directly.
-4. In Razorpay Test Mode, reuse a matching monthly Plan if one exists. If none
-   exists, obtain approval before creating one. From `Backend`, with
-   `APP_ENV=development`, run:
+### 2. Configure and start Test Mode
 
-       python -m provision_razorpay_plan <postgres-plan-uuid> --provider-plan-id <razorpay-test-plan-id>
+Use the [backend setup above](#backend) to install dependencies and configure
+`DATABASE_URL` and `JWT_SECRET_KEY`. In your private `Backend/.env`, set:
 
-   The command verifies the ID, price, currency and single-month billing interval.
-   Run it without the flag to revalidate an already linked plan. The command
-   only reads Razorpay Test Plans and writes the local Test Plan ID. Live IDs
-   remain separate. Changing PostgreSQL pricing does not change a Razorpay Plan.
-   Teammates using the same Razorpay Test account can link the same provider
-   IDs in their own databases. With separate accounts, check that account's
-   existing Plans first and reuse a match before creating a new one. Each local
-   database requires a distinct provider Plan ID for each linked plan row.
+```dotenv
+APP_ENV=development
+RAZORPAY_TEST_KEY_ID=rzp_test_<key_id>
+RAZORPAY_TEST_KEY_SECRET=<test_api_key_secret>
+RAZORPAY_TEST_WEBHOOK_SECRET=<test_webhook_signing_secret>
+BACKEND_URL=http://127.0.0.1:8000
+FRONTEND_URL=http://127.0.0.1:5500/Frontend
+COOKIE_SECURE=false
+```
+
+Start FastAPI from `Backend` with `uv run uvicorn main:app --reload` as above.
+In another terminal, serve the repository root with:
+
+```powershell
+python -m http.server 5500 --bind 127.0.0.1
+```
+
+Open [Beevolve](http://127.0.0.1:5500/Frontend/index.html). If Live Server
+serves the `Frontend` directory itself, open
+[the root login page](http://127.0.0.1:5500/index.html) and set
+`FRONTEND_URL=http://127.0.0.1:5500` so reset links use the correct path.
+
+### 3. Link Test Plans
+
+Register services in `mst_product` and keep their one-time rows in `mst_plan`.
+For monthly billing, add one active row per product with
+`recurring_only = TRUE`, `plan_interval = 'monthly'`, the agreed amount in
+minor units, currency, and access duration. Reuse a matching Razorpay Test
+Plan with a one-month interval, identical amount, and identical currency.
+Create a Test Plan only if no approved match exists.
+
+From `Backend`, run:
+
+```powershell
+uv run python -m provision_razorpay_plan "<postgres-plan-uuid>" --provider-plan-id "<razorpay-test-plan-id>"
+```
+
+The helper validates and stores the Test ID. Omit the flag to revalidate a
+linked plan. Each linked row in a database needs a distinct provider Plan ID.
+Teammates using the same Razorpay Test account can reuse those IDs in their
+own databases. PostgreSQL price edits do not update Razorpay Plans.
+
+If creation times out, retain the reservation. Support can recover a provider
+reference by matching the exact local order ID in the subscription notes,
+account, plan, amount, and currency. Update the reference under the same
+user/product lock, or release the unpaid reservation only after Razorpay
+confirms it created no subscription and cannot still complete the request.
+
+### 4. Connect Test webhooks
+
+1. Run a loopback proxy that accepts only `POST /api/webhooks/razorpay` and
+   forwards the original body, `X-Razorpay-Signature`, and
+   `X-Razorpay-Event-Id` headers to FastAPI. Reject other routes. Start
+   `cloudflared tunnel --url http://127.0.0.1:<proxy-port>` and keep it running.
+2. In Razorpay Dashboard **Test Mode**, set the webhook URL to
+   `https://<tunnel-host>/api/webhooks/razorpay`. Use the same signing secret as
+   `RAZORPAY_TEST_WEBHOOK_SECRET`. Update the Dashboard URL when the tunnel changes.
+3. Enable `payment.authorized`, `payment.failed`, `payment.captured`,
+   `subscription.authenticated`, `subscription.activated`,
+   `subscription.pending`, `subscription.halted`, `subscription.charged`,
+   `subscription.cancelled`, and `subscription.completed`.
+4. Verify an actual delivery in the Razorpay webhook log. Expect HTTP 2xx
+   and a matching processed event in Beevolve. Use a Test redelivery when available.
+
+### 5. Test checkout
+
+Use only Razorpay Test instruments:
+
+| Method | Test details |
+| --- | --- |
+| Card | Domestic Visa `4718 6091 0820 4366`, any future expiry and a dummy CVV. Choose **Success** if prompted by the mock bank page. [Subscription test card](https://razorpay.com/docs/payments/subscriptions/test/#test-card-details) |
+| UPI | Where Checkout offers a simulated UPI ID field, use `success@razorpay` or `failure@razorpay`. These are documented for Test Checkout. Availability in subscription checkout depends on the offered payment methods. [Test Checkout details](https://razorpay.com/docs/payments/server-integration/nodejs/integration-steps/) |
+| eMandate | Use the Test flow offered for your account. The subscription testing guide provides no universal dummy bank credentials. A ₹0 authorization can leave the first invoice unpaid and must leave access pending. [Supported methods](https://razorpay.com/docs/payments/subscriptions/supported-payment-methods/) |
+
+1. **One-time:** Sign in, open **Explore services**, choose a service, and leave
+   **Monthly Autopay** unchecked. Confirm the one-time price, complete Test
+   Checkout, then check **Payments** in Razorpay for the captured amount.
+   Beevolve should show access for the plan's original validity with auto-renew off.
+2. **Monthly Autopay:** Select the checkbox, confirm the monthly price and
+   consent for 12 payments, and complete Test authorization. In Razorpay
+   **Subscriptions**, verify the paid invoice and captured first payment before
+   expecting `active`, `paid_count: 1`, and a next billing date. Beevolve should
+   then show active access and auto-renew. A mandate-only authorization should
+   show a pending first-payment message and leave paid access disabled.
+3. **Renewal:** Once the first payment is captured, use Razorpay's documented
+   **Charge this now** simulator when available. Confirm a successful charge
+   advances Beevolve's expiry and next billing date exactly once. A failed
+   renewal should leave the paid expiry unchanged. Check automatic recording
+   via the webhook without manual reconciliation. [Subscription test procedure](https://razorpay.com/docs/payments/subscriptions/test/)
+
+### Production checklist and pending checks
+
+- Set `APP_ENV=production` and configure `RAZORPAY_LIVE_KEY_ID`,
+  `RAZORPAY_LIVE_KEY_SECRET`, and `RAZORPAY_LIVE_WEBHOOK_SECRET` privately.
+- Confirm approved production prices and link matching Live Plans in
+  `provider_plan_id_live`. Keep the QA seed and Test Plan IDs out of Live setup.
+- Register a permanent HTTPS webhook URL and verify Live event configuration.
+- Before release, finish Test verification of first recurring payment capture,
+  genuine webhook signatures and processing, and automatic renewal. Synthetic
+  webhook tests passed, but these provider flows remain pending.
+- Zoho invoice generation and email delivery are pending. SMTP currently
+  handles authentication emails only.
+
+### Local Google sign-in and password reset
 
 For Google sign-in, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` privately.
 Set `GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/api/auth/oauth/google/callback`
@@ -141,59 +204,6 @@ changing local configuration. For password reset, use **Forgot password** on
 the login page. The backend sends the reset link through its configured SMTP
 account, and the link opens under `FRONTEND_URL`.
 
-5. Open the services catalog, choose the service, and confirm checkout displays
-   the one-time price with Monthly Autopay unchecked. Select it to verify the
-   monthly price and consent for 12 payments. Use Test credentials for checkout
-   and webhook verification. Future products appear from the active plan catalog.
-
-One-time payment order creation and verification are provided by
-`/api/payments`. Active plans and PostgreSQL prices are returned by
-`GET /api/subscriptions/plans`; checkout sends the selected PostgreSQL `plan_id`.
-Autopay uses the matching environment-specific provider Plan ID. Existing
-provider Plans must match the PostgreSQL plan amount and currency. Monthly
-Autopay is offered only for a `monthly` PostgreSQL plan row; annual plan rows
-remain one-time checkout options and cannot be used for monthly billing. A
-monthly row and its own Test/Live Plan ID are required per service. To enable
-separate Test and Live Plan IDs on an existing database, review and apply
-`database/04_razorpay_environment_plan_ids.sql` through the normal database
-change process; this project startup does not run it automatically.
-For the local Beevolve Premium INR 1 monthly Test Plan, create a matching Plan in
-your personal Razorpay Test account, replace the placeholder in
-`database/05_seed_beevolve_premium_test_plan.sql`, and run that script in
-pgAdmin's Query Tool. It updates only the identified Premium plan's
-`provider_plan_id_test`; it does not change the price or Live Plan ID. The
-legacy `RAZORPAY_PLAN_ID` environment variable is not used by the current
-subscription route.
-
-### PostgreSQL Setup Order (Fresh Database)
-
-Run these SQL scripts in order against your PostgreSQL database (`beevolve_auth`):
-
-1. `database/02_beevolve_postgres_standalone.sql` — creates all 14 core tables, triggers, Razorpay business functions, and base products/plans (`Career Toolkit`, `Portfolio Review`, `Career Roadmap`, `Beevolve Premium Plan`).
-2. `database/04_razorpay_environment_plan_ids.sql` — ensures `provider_plan_id_test` and `provider_plan_id_live` columns and unique indexes exist on `mst_plan` (safe to re-run on existing DBs).
-3. `database/04_resume_architect_pg.sql` — seeds `Resume Architect` product/plan and creates `resume_feature_limits`, `resumes`, `resume_downloads`, and `service_launch_tokens`.
-4. `database/05_seed_beevolve_premium_test_plan.sql` — after replacing `REPLACE_WITH_MATCHING_PLAN_TEST_ID` with your Razorpay Test Mode INR 1 monthly Plan ID, sets `provider_plan_id_test` on `Beevolve Premium Plan`.
-
-For Razorpay Autopay webhooks in Test Mode (`APP_ENV=development`), configure a webhook URL pointing to `<PUBLIC_TUNNEL_URL>/api/webhooks/razorpay` with secret matching `RAZORPAY_TEST_WEBHOOK_SECRET` and subscribe to `payment.authorized`, `payment.failed`, `payment.captured`, `subscription.authenticated`, `subscription.activated`, `subscription.pending`, `subscription.halted`, `subscription.charged`, `subscription.cancelled`, and `subscription.completed`. Checkout also verifies Autopay authorizations synchronously via `POST /api/subscriptions/verify` when returning from the Razorpay modal.
-
-The registered user's email is stored in PostgreSQL and available to the
-authenticated backend, but payment confirmation does not currently generate
-an invoice or send invoice emails. SMTP configuration is currently used for
-authentication emails only; invoice delivery needs a separately implemented
-invoice workflow and its required provider configuration.
-
-### Frontend
-
-Use VS Code Live Server and open:
-
-    http://127.0.0.1:5500/Frontend/index.html
-
-After signing in, open **Explore services** from the dashboard. Each purchase
-button opens the integrated checkout page at:
-
-    http://127.0.0.1:5500/Frontend/checkout.html
-
-The backend CORS configuration allows `127.0.0.1:5500` and `localhost:5500`.
 
 ## Authentication implemented
 
