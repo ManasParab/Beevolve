@@ -13,6 +13,7 @@ import razorpay
 
 from config import settings
 from database import get_db
+from invoice_outbox import enqueue_invoice
 from routes.auth import get_current_user_id
 from routes.webhooks import epoch_to_dt
 from razorpay_plans import matches_monthly_plan
@@ -523,6 +524,7 @@ def verify_subscription(
                     payment.get("method"),
                 ),
             )
+        enqueue_invoice(conn, payment, recurring=True)
         conn.commit()
         return {
             "success": True,

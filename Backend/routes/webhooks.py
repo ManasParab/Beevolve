@@ -15,6 +15,7 @@ from psycopg.errors import NoDataFound
 
 from config import settings
 from database import open_connection
+from invoice_outbox import enqueue_invoice
 
 router = APIRouter(prefix="/api/webhooks", tags=["Webhooks"])
 logger = logging.getLogger(__name__)
@@ -64,6 +65,8 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
             # Autopay payments arrive without a pre-existing checkout order row and are handled by subscription.charged.
             logger.info("Captured payment belongs to an autopay flow: %s", payment_id)
             return
+
+        enqueue_invoice(conn, payment)
 
     elif event_type == "payment.authorized":
         provider_order_id = payment.get("order_id")
@@ -120,6 +123,8 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
                     payment.get("method"),
                 ),
             )
+
+        enqueue_invoice(conn, payment, recurring=True)
 
     elif event_type in {
         "subscription.authenticated",

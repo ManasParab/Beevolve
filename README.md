@@ -205,6 +205,49 @@ the login page. The backend sends the reset link through its configured SMTP
 account, and the link opens under `FRONTEND_URL`.
 
 
+## Zoho Invoice automation (SCRUM-46)
+
+Back up PostgreSQL and apply `database/09_zoho_invoice_outbox.sql` after the
+payment migrations. It starts empty and does not queue historical purchases.
+Apply `database/10_zoho_customer_contacts.sql` before restarting the worker.
+New jobs reuse one contact per Beevolve user, payment environment, and Zoho
+organization, even when the user's name or email changes. Historical contacts
+and invoices are left as they are. Receipts include a paid PDF and are sent
+only after Zoho confirms a zero balance.
+One-time Test checkout, contact mapping, and paid receipt delivery were
+verified against Zoho. Genuine Razorpay renewal webhook delivery and
+automatic renewal invoicing still need end-to-end testing. Zoho may add
+email elements through organization settings, so check the received PDF
+and receipt layout during acceptance testing.
+The feature is disabled by default and runs only in development with Razorpay
+Test credentials. Keep Live invoicing disabled.
+
+Configure the `ZOHO_TEST_*` placeholders in `Backend/.env.example` privately in
+`Backend/.env`. Use a dedicated Zoho Invoice India organization, an offline
+OAuth refresh token with Contacts create, Invoices create/read and Customer
+Payments create access, and a controlled email address. Confirm the sender,
+INR currency, and zero-tax test configuration. Test email goes only to
+`ZOHO_TEST_EMAIL_RECIPIENT`. The purchaser's actual email stays in PostgreSQL.
+
+Set `ZOHO_INVOICING_ENABLED=true`, restart FastAPI, and from `Backend` run
+`uv run python -m invoice_worker` or add `--once` to drain ready steps.
+Verify a new captured Test purchase produces one outbox row with a Zoho
+invoice ID, payment ID and `done` status. Replay its verification and verify
+there is still one invoice, one payment and one email. A captured renewal
+has its own payment reference and invoice. A ₹0 mandate does not queue one.
+
+Definite temporary rejections are retried with backoff. An `uncertain` job
+may have completed its last write at Zoho. Before requeuing it, inspect the
+contact or invoice and payment reference, or the invoice's email history.
+Record a confirmed result and advance the completed step. Requeue the same
+step only after confirming that no write occurred. Jobs in `review` need
+configuration or data validation before retrying. Do not change a job's Zoho
+organization after it has started.
+For an uncertain contact creation, verify the contact in Zoho before filling
+its ID in `zoho_customer_contacts` and requeuing the job. Clear an unresolved
+contact reservation only after confirming that the original write did not
+occur and cannot still complete.
+
 ## Authentication implemented
 
 - Registration through FastAPI -> Supabase Auth

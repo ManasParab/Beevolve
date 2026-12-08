@@ -13,6 +13,7 @@ import razorpay
 
 from config import settings
 from database import get_db
+from invoice_outbox import enqueue_invoice
 from routes.auth import get_current_user_id
 
 router = APIRouter(prefix="/api/payments", tags=["Payments"])
@@ -274,6 +275,7 @@ def verify_payment(
                     True,
                 ),
             )
+        enqueue_invoice(conn, payment)
         conn.commit()
         return {
             "success": True,
