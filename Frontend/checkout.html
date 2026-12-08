@@ -54,18 +54,18 @@
 <body>
   <main class="checkout"><section class="checkout-card">
     <div class="eyebrow">Secure checkout</div>
-    <h1 id="service-name">Career Toolkit</h1>
+    <h1 id="service-name">Checkout</h1>
     <p>Complete your Beevolve purchase.</p>
     
 <div id="service-price" class="checkout-price">Loading price...</div>
 
 <label class="autopay-option" for="enable-autopay">
-  <input type="checkbox" id="enable-autopay">
+  <input type="checkbox" id="enable-autopay" disabled>
   <span class="autopay-copy">
     <strong>Monthly Autopay</strong>
-    <small id="autopay-status">Available when a matching Razorpay Plan is configured.</small>
   </span>
 </label>
+<p id="autopay-status" role="status" hidden></p>
 
 <button id="pay-button" class="btn-primary" type="button" disabled>
   Continue to payment
@@ -81,13 +81,13 @@
         ? `http://${window.location.hostname || "127.0.0.1"}:8000`
         : window.location.origin);
     const params = new URLSearchParams(window.location.search);
-    let service = params.get("service") || "Career Toolkit";
+    let service = params.get("service") || "";
     let planId = params.get("plan_id");
     let autopayPlanId = params.get("autopay_plan_id");
     const button = document.getElementById("pay-button");
     const autopayCheckbox = document.getElementById("enable-autopay");
 
-    document.getElementById("service-name").textContent = service;
+    if (service) document.getElementById("service-name").textContent = service;
 
     async function loadCheckoutPlan() {
       try {
@@ -95,7 +95,7 @@
           cache: "no-store"
         });
         if (!response.ok) {
-          throw new Error("Unable to load live price from database.");
+          throw new Error("Unable to load pricing.");
         }
         const data = await response.json();
         const plans = data.plans || [];
@@ -103,8 +103,9 @@
           p => String(p.name).toLowerCase() === String(service).toLowerCase()
         );
         const matched = planId
-          ? matchingPlans.find(p => p.plan_id === planId)
-          : matchingPlans.find(p => p.plan_interval !== "monthly") || matchingPlans[0];
+          ? plans.find(p => p.plan_id === planId && !p.recurring_only)
+          : matchingPlans.find(p => !p.recurring_only && p.plan_interval !== "monthly")
+            || matchingPlans.find(p => !p.recurring_only);
 
         if (!matched) {
           document.getElementById("service-name").textContent = "Service unavailable";
@@ -113,13 +114,12 @@
           return;
         }
 
-        const autopayPlan = autopayPlanId
-          ? matchingPlans.find(
-              p => p.plan_id === autopayPlanId && p.plan_interval === "monthly"
-            )
-          : matched.plan_interval === "monthly"
-            ? matched
-            : null;
+        const monthlyPlans = plans.filter(
+          p => p.product_id === matched.product_id && p.plan_interval === "monthly"
+        );
+        const autopayPlan = monthlyPlans.find(p => p.recurring_only)
+          || monthlyPlans.find(p => p.plan_id === autopayPlanId && p.autopay_enabled)
+          || monthlyPlans.find(p => p.autopay_enabled);
 
         service = matched.name;
         planId = matched.plan_id;
@@ -131,6 +131,11 @@
           const intervalLabel = useAutopay ? "/ month" : "/ one time";
           document.getElementById("service-price").textContent =
             `Rs. ${priceRupees} ${intervalLabel}`;
+          const status = document.getElementById("autopay-status");
+          status.hidden = !useAutopay && !autopayCheckbox.disabled;
+          status.textContent = useAutopay
+            ? "Continuing authorizes 12 monthly payments through Razorpay."
+            : "Monthly Autopay is currently unavailable.";
         };
         autopayCheckbox.disabled = !autopayPlan || !autopayPlan.autopay_enabled;
         if (autopayCheckbox.disabled) {
@@ -138,13 +143,6 @@
         }
         updateDisplayedPrice();
         autopayCheckbox.addEventListener("change", updateDisplayedPrice);
-        document.getElementById("autopay-status").textContent = !autopayPlan
-          ? "A monthly billing plan is not configured for this service in PostgreSQL."
-          : `Rs. ${autopayPlan.amount_rupees} / month. ${
-              autopayPlan.autopay_enabled
-                ? "Recurring billing through Razorpay."
-                : "A matching environment-specific Razorpay Plan ID is not configured."
-            }`;
         button.disabled = false;
       } catch (error) {
         document.getElementById("service-price").textContent = "Unable to load live price from server.";

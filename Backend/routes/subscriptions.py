@@ -15,6 +15,7 @@ from config import settings
 from database import get_db
 from routes.auth import get_current_user_id
 from routes.webhooks import epoch_to_dt
+from razorpay_plans import matches_monthly_plan
 
 router = APIRouter(prefix="/api/subscriptions", tags=["Subscriptions"])
 logger = logging.getLogger(__name__)
@@ -43,6 +44,79 @@ class SubscriptionVerification(BaseModel):
     razorpay_signature: str = Field(min_length=1)
 
 
+TERMINAL_SUBSCRIPTION_STATES = {"cancelled", "completed", "expired"}
+
+
+def _checkout_response(order_id, subscription):
+    return {
+        "success": True,
+        "order_id": str(order_id),
+        "subscription_id": subscription["id"],
+        "short_url": subscription.get("short_url"),
+        "status": subscription.get("status"),
+        "key_id": settings.razorpay_key_id,
+    }
+
+
+def _resume_recurring_checkout(conn, user_id, product_id):
+    with conn.cursor() as cur:
+        # Hold the transaction lock until the new pending order is reserved.
+        cur.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"recurring:{user_id}:{product_id}",),
+        )
+        cur.execute(
+            """
+            SELECT DISTINCT o.id, o.order_status, o.checkout_razorpay_mode,
+                            COALESCE(o.checkout_subscription_id, s.provider_subscription_id) AS subscription_id
+              FROM public.orders o
+              JOIN public.order_items oi ON oi.order_id = o.id
+              JOIN public.mst_plan pl ON pl.id = oi.plan_id
+              LEFT JOIN public.subscriptions s ON s.order_id = o.id AND s.provider_subscription_id IS NOT NULL
+             WHERE o.user_id = %s AND pl.product_id = %s
+               AND (s.provider_subscription_id IS NOT NULL OR
+                    (o.payment_mode = 'e-mandate' AND o.payment_provider = 'razorpay'
+                     AND (o.order_status = 'pending' OR o.checkout_subscription_id IS NOT NULL)))
+               AND (o.checkout_razorpay_mode IS NULL OR o.checkout_razorpay_mode = %s)
+            """,
+            (user_id, product_id, settings.razorpay_mode),
+        )
+        orders = cur.fetchall()
+
+    pending = None
+    unresolved = False
+    for order in orders:
+        subscription_id = order["subscription_id"]
+        if not subscription_id:
+            unresolved = True
+            continue
+        try:
+            subscription = client.subscription.fetch(subscription_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="Unable to confirm your existing Autopay checkout. Please try again later."
+            ) from exc
+        notes = subscription.get("notes")
+        if subscription.get("id") != subscription_id or not isinstance(notes, dict) or notes.get("order_id") != str(order["id"]):
+            raise HTTPException(status_code=409, detail="Your existing Autopay checkout needs review.")
+        state = subscription.get("status")
+        if state in TERMINAL_SUBSCRIPTION_STATES:
+            continue
+        if state == "created" and subscription.get("short_url"):
+            pending = _checkout_response(order["id"], subscription)
+            continue
+        raise HTTPException(
+            status_code=409,
+            detail="You already have a recurring subscription for this service. Manage it before starting another.",
+        )
+    if unresolved:
+        raise HTTPException(
+            status_code=409,
+            detail="An earlier Autopay checkout is still being confirmed. Please try again later or contact support.",
+        )
+    return pending
+
+
 def _parse_optional_uuid(raw_value: str | None) -> str | None:
     if not raw_value:
         return None
@@ -67,6 +141,7 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
                    pl.duration_days,
                    pl.amount AS amount_paise,
                    pl.currency,
+                   COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE) AS recurring_only,
                    pl.{RAZORPAY_PLAN_COLUMN} AS selected_provider_plan_id
               FROM public.mst_plan pl
               JOIN public.mst_product pr ON pr.id = pl.product_id
@@ -98,6 +173,7 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
                 "amount_paise": amount_paise,
                 "amount_rupees": amount_rupees,
                 "currency": row["currency"],
+                "recurring_only": row.get("recurring_only", False),
                 "autopay_enabled": (
                     row["plan_interval"] == "monthly"
                     and bool(row.get("selected_provider_plan_id"))
@@ -123,7 +199,7 @@ def create_subscription(
 
     plan_uuid = _parse_optional_uuid(data.plan_id)
     service_name = (data.service or "").strip()
-    if not plan_uuid and not service_name:
+    if (data.plan_id is not None and not plan_uuid) or (not plan_uuid and not service_name):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A valid plan_id or service name is required.",
@@ -158,10 +234,12 @@ def create_subscription(
                   FROM public.mst_plan pl
                   JOIN public.mst_product pr ON pr.id = pl.product_id
                  WHERE LOWER(pr.name) = LOWER(%s)
+                   AND pl.plan_interval = 'monthly'
                    AND pl.status = 'active'
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
-                 ORDER BY pl.created_date ASC
+                 ORDER BY COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE) DESC,
+                          pl.created_date ASC
                  LIMIT 1
                 """,
                 (service_name,),
@@ -179,6 +257,10 @@ def create_subscription(
             status_code=status.HTTP_409_CONFLICT,
             detail="Monthly Autopay requires a monthly PostgreSQL plan.",
         )
+
+    pending = _resume_recurring_checkout(conn, user_id, plan["product_id"])
+    if pending:
+        return pending
 
     provider_plan_id = plan.get("selected_provider_plan_id")
     if not provider_plan_id:
@@ -202,21 +284,12 @@ def create_subscription(
             ),
         ) from exc
 
-    provider_item = provider_plan.get("item") or {}
-    try:
-        provider_amount = int(provider_item.get("amount", -1))
-    except (TypeError, ValueError):
-        provider_amount = -1
-    if (
-        provider_plan.get("id") != provider_plan_id
-        or provider_amount != int(plan["amount"])
-        or provider_item.get("currency") != plan["currency"]
-    ):
+    if not matches_monthly_plan(provider_plan, provider_plan_id, plan):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                "The Razorpay Plan amount or currency does not match the selected "
-                "PostgreSQL plan. Update the provider Plan before retrying."
+                "The Razorpay Plan price, currency or billing frequency does not match "
+                "the selected monthly plan."
             ),
         )
 
@@ -225,10 +298,10 @@ def create_subscription(
         cur.execute(
             """
             INSERT INTO public.orders
-              (id, user_id, payment_mode, payment_provider, amount, currency)
-            VALUES (%s, %s, 'e-mandate', 'razorpay', %s, %s)
+              (id, user_id, payment_mode, payment_provider, amount, currency, checkout_razorpay_mode)
+            VALUES (%s, %s, 'e-mandate', 'razorpay', %s, %s, %s)
             """,
-            (order_id, user_id, int(plan["amount"]), str(plan["currency"])),
+            (order_id, user_id, int(plan["amount"]), str(plan["currency"]), settings.razorpay_mode),
         )
         cur.execute(
             """
@@ -260,26 +333,30 @@ def create_subscription(
             ),
         ) from exc
 
-    return {
-        "success": True,
-        "order_id": order_id,
-        "subscription_id": subscription.get("id"),
-        "short_url": subscription.get("short_url"),
-        "status": subscription.get("status"),
-        "key_id": settings.razorpay_key_id,
-    }
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE public.orders SET checkout_subscription_id = %s WHERE id = %s",
+            (subscription["id"], order_id),
+        )
+    conn.commit()
+    return _checkout_response(order_id, subscription)
 
 
 def _verify_payment_belongs_to_subscription(
     payment: dict,
     subscription_id: str,
     payment_id: str,
-) -> None:
+) -> bool:
     """Ensure the fetched Razorpay payment belongs to the verified subscription."""
+    if payment.get("id") != payment_id or (
+        payment.get("subscription_id") and payment["subscription_id"] != subscription_id
+    ):
+        raise HTTPException(status_code=400, detail="Payment subscription mismatch.")
+
     invoice_id = payment.get("invoice_id")
     if invoice_id:
         invoice = client.invoice.fetch(invoice_id)
-        if invoice.get("subscription_id") != subscription_id:
+        if invoice.get("id") != invoice_id or invoice.get("subscription_id") != subscription_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Payment subscription mismatch.",
@@ -293,18 +370,29 @@ def _verify_payment_belongs_to_subscription(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Payment order mismatch.",
             )
-        return
+        if invoice.get("payment_id") and invoice["payment_id"] != payment_id:
+            raise HTTPException(status_code=400, detail="Invoice payment mismatch.")
+        return True
+
+    if payment.get("subscription_id") == subscription_id:
+        return True
 
     invoices = (client.invoice.all({"subscription_id": subscription_id}) or {}).get("items") or []
-    if invoices and not any(
-        inv.get("payment_id") == payment_id
-        or (payment.get("order_id") and inv.get("order_id") == payment.get("order_id"))
-        for inv in invoices
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Payment does not match this subscription.",
-        )
+    for inv in invoices:
+        if inv.get("subscription_id") != subscription_id:
+            continue
+        same_order = payment.get("order_id") and inv.get("order_id") == payment["order_id"]
+        same_payment = inv.get("payment_id") == payment_id
+        if not (same_order or same_payment):
+            continue
+        if (
+            (inv.get("payment_id") and not same_payment)
+            or (inv.get("order_id") and payment.get("order_id") and not same_order)
+        ):
+            raise HTTPException(status_code=400, detail="Invoice payment or order mismatch.")
+        return True
+    # The provider may not have published the invoice linkage yet.
+    return False
 
 
 @router.post("/verify")
@@ -328,13 +416,21 @@ def verify_subscription(
             "message": "Subscription verification failed.",
         }
 
+    mandate_authorized = False
     try:
         subscription = client.subscription.fetch(data.razorpay_subscription_id)
         payment = client.payment.fetch(data.razorpay_payment_id)
-        _verify_payment_belongs_to_subscription(
+        if subscription.get("id") != data.razorpay_subscription_id:
+            raise HTTPException(status_code=400, detail="Subscription ID mismatch.")
+        linked = _verify_payment_belongs_to_subscription(
             payment,
             data.razorpay_subscription_id,
             data.razorpay_payment_id,
+        )
+        mandate_authorized = (
+            payment.get("method") == "emandate"
+            and payment.get("amount") == 0
+            and payment.get("status") == "authorized"
         )
     except HTTPException:
         raise
@@ -361,7 +457,7 @@ def verify_subscription(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, user_id, amount, order_status, payment_status
+            SELECT id, user_id, amount, currency, order_status, payment_status
               FROM public.orders
              WHERE id = %s
                AND user_id = %s
@@ -374,18 +470,38 @@ def verify_subscription(
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
 
+    if payment.get("currency") != order["currency"]:
+        raise HTTPException(status_code=400, detail="Payment currency mismatch.")
+
+    if mandate_authorized:
+        # The signed checkout pair binds the authorization to the subscription.
+        # An authorization can have no charge invoice and must never grant access.
+        amount = f'{int(order["amount"]) / 100:.2f}'.rstrip("0").rstrip(".")
+        price = f"₹{amount}" if order["currency"] == "INR" else f'{order["currency"]} {amount}'
+        return {
+            "success": False,
+            "pending": True,
+            "message": f"Mandate authorized. Your first {price} payment is not confirmed yet.",
+        }
+
     try:
         paid_amount = int(payment.get("amount", -1))
     except (TypeError, ValueError):
         paid_amount = -1
 
-    if order["order_status"] != "placed" and paid_amount != int(order["amount"]):
+    if paid_amount != int(order["amount"]):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Payment amount mismatch.",
         )
 
     payment_status = payment.get("status")
+    if not linked and payment_status in {"authorized", "captured"}:
+        return {
+            "success": False,
+            "pending": True,
+            "message": "Razorpay has not confirmed the payment link yet. Please do not pay again.",
+        }
     if payment_status == "captured":
         with conn.cursor() as cur:
             cur.execute(

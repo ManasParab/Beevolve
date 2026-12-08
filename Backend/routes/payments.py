@@ -32,7 +32,7 @@ class PaymentVerification(BaseModel):
 
 
 class OrderRequest(BaseModel):
-    service: str = "Career Toolkit"
+    service: str = ""
     plan_id: str | None = Field(default=None, min_length=1)
     coupon_code: str | None = None
 
@@ -76,11 +76,12 @@ def create_order(
                  WHERE pl.status = 'active'
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
+                   AND NOT COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE)
                    AND pl.id = %s
-                   AND LOWER(pr.name) = LOWER(%s)
+                   AND (LOWER(pr.name) = LOWER(%s) OR %s = '')
                  LIMIT 1
                 """,
-                (plan_uuid, data.service.strip()),
+                (plan_uuid, data.service.strip(), data.service.strip()),
             )
         else:
             cur.execute(
@@ -91,6 +92,7 @@ def create_order(
                  WHERE pl.status = 'active'
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
+                   AND NOT COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE)
                    AND LOWER(pr.name) = LOWER(%s)
                  ORDER BY pl.created_date ASC
                  LIMIT 1

@@ -505,12 +505,19 @@ class FakeCursor:
             return
 
         # Orders / Order Items
+        if "pg_advisory_xact_lock" in q or "SELECT DISTINCT o.id, o.order_status, o.checkout_razorpay_mode" in q:
+            return
+
+        if "UPDATE public.orders SET checkout_subscription_id" in q:
+            self.store.orders[str(params[1])]["checkout_subscription_id"] = params[0]
+            return
+
         if "INSERT INTO public.orders" in q:
             if len(params) == 6:
                 oid, uid, cid, poid, amt, cur = params
                 mode = None
             else:
-                oid, uid, amt, cur = params
+                oid, uid, amt, cur, _checkout_mode = params
                 cid, poid, mode = None, None, "e-mandate"
             self.store.orders[str(oid)] = {
                 "id": str(oid),
@@ -1171,6 +1178,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         premium_plan["provider_plan_id_test"] = "plan_test_premium"
         with patch.object(sub_routes, "client") as mock_rzp:
             mock_rzp.plan.fetch.return_value = {
+                "period": "monthly", "interval": 1,
                 "id": "plan_test_premium",
                 "item": {"amount": 100, "currency": "INR"},
             }
@@ -1200,6 +1208,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         order_count = len(self.store.orders)
         with patch.object(sub_routes, "client") as mock_rzp:
             mock_rzp.plan.fetch.return_value = {
+                "period": "monthly", "interval": 1,
                 "id": "plan_live_premium",
                 "item": {"amount": 100, "currency": "INR"},
             }
@@ -1217,6 +1226,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
 
         with patch.object(sub_routes, "client") as mock_rzp:
             mock_rzp.plan.fetch.return_value = {
+                "period": "monthly", "interval": 1,
                 "id": "plan_test_premium",
                 "item": {"amount": 50000, "currency": "INR"},
             }
@@ -1234,6 +1244,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
 
         with patch.object(sub_routes, "client") as mock_rzp:
             mock_rzp.plan.fetch.return_value = {
+                "period": "monthly", "interval": 1,
                 "id": "plan_test_premium",
                 "item": {"amount": 100, "currency": "USD"},
             }
@@ -1276,6 +1287,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                 "payment": {
                     "entity": {
                         "id": "pay_test_webhook",
+                        "status": "captured",
                         "order_id": "order_test_webhook",
                         "amount": 100,
                         "created_at": 1_700_000_000,
@@ -1344,6 +1356,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
 
         with patch.object(sub_routes, "client") as mock_rzp:
             mock_rzp.plan.fetch.return_value = {
+                "period": "monthly", "interval": 1,
                 "id": "plan_test_premium",
                 "item": {"amount": 100, "currency": "INR"},
             }
@@ -1391,6 +1404,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                 "order_id": "order_rzp_sub_1",
                 "invoice_id": "inv_sub_1",
                 "amount": 100,
+                "currency": "INR",
                 "status": "captured",
                 "method": "upi",
                 "created_at": 1_790_000_000,
@@ -1436,7 +1450,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                 {
                     "payload": {
                         "subscription": {"entity": {"id": "sub_no_notes", "notes": []}},
-                        "payment": {"entity": {"id": "pay_no_notes", "amount": 100}},
+                        "payment": {"entity": {"id": "pay_no_notes", "amount": 100, "status": "captured"}},
                     }
                 },
             )

@@ -193,7 +193,7 @@
 
       <p class="subscriptions-lede">
         Choose a one-time service or Beevolve Premium's monthly
-        subscription. Prices are loaded directly from PostgreSQL.
+        subscription.
       </p>
 
       <div class="plans">
@@ -323,10 +323,10 @@
       (!window.location.hostname || ["127.0.0.1", "localhost"].includes(window.location.hostname)
         ? `http://${window.location.hostname || "127.0.0.1"}:8000`
         : window.location.origin);
-    const PAYMENT_MODE = "one_time";
+
 
     async function loadPlansFromDatabase() {
-      const cards = document.querySelectorAll(".plan");
+      const cards = Array.from(document.querySelectorAll(".plan"));
       try {
         const response = await fetch(`${API_BASE}/api/subscriptions/plans`, {
           cache: "no-store"
@@ -343,6 +343,27 @@
           plansByName.set(key, productPlans);
         });
 
+        const existingNames = new Set(cards.map(card =>
+          card.querySelector(".buy-service")?.dataset.service?.toLowerCase()
+        ));
+        const grid = cards[0]?.parentElement;
+        for (const [name, plans] of plansByName) {
+          if (!grid || existingNames.has(name) || !plans.some(plan => !plan.recurring_only)) continue;
+          const card = document.createElement("article");
+          card.className = "plan";
+          const title = document.createElement("h2");
+          title.textContent = plans[0].name;
+          const price = document.createElement("div");
+          price.className = "plan-price";
+          const button = document.createElement("button");
+          button.className = cards[0].querySelector(".buy-service").className;
+          button.dataset.service = plans[0].name;
+          button.textContent = "Continue to checkout";
+          card.append(title, price, button);
+          grid.append(card);
+          cards.push(card);
+        }
+
         cards.forEach(card => {
           const button = card.querySelector(".buy-service");
           const priceEl = card.querySelector(".plan-price");
@@ -356,16 +377,15 @@
             return;
           }
 
-          const oneTimePlan = productPlans.find(plan => plan.plan_interval !== "monthly")
-            || productPlans[0];
-          const monthlyPlan = productPlans.find(plan => plan.plan_interval === "monthly");
-          const billingSuffix = oneTimePlan.plan_interval === "monthly" && oneTimePlan.autopay_enabled
-            ? "/ month"
-            : "/ one time";
-          priceEl.innerHTML = `Rs. ${oneTimePlan.amount_rupees} <small>${billingSuffix}</small>`;
-          button.dataset.amount = String(oneTimePlan.amount_rupees);
+          const oneTimePlan = productPlans.find(plan => !plan.recurring_only && plan.plan_interval !== "monthly")
+            || productPlans.find(plan => !plan.recurring_only);
+          if (!oneTimePlan) {
+            priceEl.textContent = "Unavailable";
+            button.disabled = true;
+            return;
+          }
+          priceEl.textContent = `Rs. ${oneTimePlan.amount_rupees} / one time`;
           button.dataset.planId = oneTimePlan.plan_id;
-          button.dataset.autopayPlanId = monthlyPlan ? monthlyPlan.plan_id : "";
           button.disabled = false;
         });
       } catch (error) {
@@ -380,77 +400,11 @@
 
     loadPlansFromDatabase();
 
-    document.querySelectorAll(".buy-service").forEach(button => {
-      button.addEventListener("click", async () => {
-
-        // Original one-time checkout flow
-        if (PAYMENT_MODE === "one_time") {
-          const params = new URLSearchParams({
-          service: button.dataset.service,
-          amount: button.dataset.amount,
-          plan_id: button.dataset.planId,
-          autopay_plan_id: button.dataset.autopayPlanId
-        });
-
-          window.location.href = `checkout.html?${params.toString()}`;
-          return;
-        }
-
-        // Recurring subscription flow retained for later
-        const planId = button.dataset.planId;
-        const service = button.dataset.service;
-        const originalText = button.innerText;
-
-        document.querySelectorAll(".buy-service").forEach(item => {
-          item.disabled = true;
-        });
-
-        button.textContent = "Preparing subscription...";
-
-        try {
-          const response = await fetch(
-            `${API_BASE}/api/subscriptions/create`,
-            {
-              method: "POST",
-              credentials: "include",
-              headers: {
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                plan_id: planId,
-                service
-              })
-            }
-          );
-
-          const result = await response.json().catch(() => ({}));
-
-          if (!response.ok) {
-            throw new Error(
-              result.detail ||
-              result.message ||
-              "Unable to start your subscription."
-            );
-          }
-
-          if (!result.success || !result.short_url) {
-            throw new Error(
-              "The subscription checkout link was not returned."
-            );
-          }
-
-          window.location.assign(result.short_url);
-
-        } catch (error) {
-          alert(error.message || "Something went wrong.");
-
-          document.querySelectorAll(".buy-service").forEach(item => {
-            item.disabled = false;
-          });
-
-          button.innerText = originalText;
-        }
-      });
+    document.addEventListener("click", event => {
+      const button = event.target.closest(".buy-service");
+      if (!button || !button.dataset.planId) return;
+      const params = new URLSearchParams({ plan_id: button.dataset.planId });
+      window.location.href = `checkout.html?${params.toString()}`;
     });
   </script>
 </body>

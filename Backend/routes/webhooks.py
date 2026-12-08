@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -17,6 +18,11 @@ from database import open_connection
 
 router = APIRouter(prefix="/api/webhooks", tags=["Webhooks"])
 logger = logging.getLogger(__name__)
+
+
+def _webhook_log_token(value):
+    """Only log bounded identifiers, never raw headers or payloads."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", value) else "-"
 
 
 def epoch_to_dt(value: int | str | None) -> datetime | None:
@@ -85,6 +91,8 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
                 )
 
     elif event_type == "subscription.charged":
+        if payment.get("status") != "captured" or int(payment.get("amount") or 0) <= 0:
+            raise RuntimeError("Subscription charge must contain a captured payment with a positive amount")
         raw_notes = subscription.get("notes")
         notes = raw_notes if isinstance(raw_notes, dict) else {}
         order_id = notes.get("order_id")
@@ -134,7 +142,10 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
                 """,
                 (
                     subscription_id,
-                    subscription.get("status"),
+                    subscription.get("status") or (
+                        "active" if event_type == "subscription.activated"
+                        else event_type.split(".", 1)[1]
+                    ),
                     epoch_to_dt(subscription.get("charge_at")),
                 ),
             )
@@ -153,8 +164,10 @@ async def razorpay_webhook(request: Request):
     raw_body = await request.body()
     signature = request.headers.get("X-Razorpay-Signature")
     event_id = request.headers.get("X-Razorpay-Event-Id")
+    log_id = _webhook_log_token(event_id)
 
     if not signature or not event_id:
+        logger.warning("Razorpay webhook event_id=%s event_type=- signature=not_checked reason=missing_headers", log_id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Missing Razorpay webhook headers",
@@ -166,7 +179,8 @@ async def razorpay_webhook(request: Request):
         hashlib.sha256,
     ).hexdigest()
 
-    if not hmac.compare_digest(expected_signature, signature):
+    if not re.fullmatch(r"[0-9a-f]{64}", signature) or not hmac.compare_digest(expected_signature, signature):
+        logger.warning("Razorpay webhook event_id=%s event_type=- signature=invalid reason=signature_mismatch", log_id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid webhook signature",
@@ -174,19 +188,23 @@ async def razorpay_webhook(request: Request):
 
     try:
         payload = json.loads(raw_body)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        logger.warning("Razorpay webhook event_id=%s event_type=- signature=valid reason=invalid_json", log_id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid JSON payload",
         ) from exc
 
-    event_type = payload.get("event")
-    if not event_type:
+    event_type = payload.get("event") if isinstance(payload, dict) else None
+    if not isinstance(event_type, str) or not event_type.strip():
+        logger.warning("Razorpay webhook event_id=%s event_type=- signature=valid reason=missing_event_type", log_id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Missing event type",
         )
 
+    log_type = _webhook_log_token(event_type)
+    logger.info("Razorpay webhook event_id=%s event_type=%s signature=valid", log_id, log_type)
     conn = open_connection()
     try:
         with conn.cursor() as cur:
@@ -198,6 +216,7 @@ async def razorpay_webhook(request: Request):
         conn.commit()
 
         if not reg_row or reg_row["registered"] is not True:
+            logger.info("Razorpay webhook event_id=%s event_type=%s result=duplicate", log_id, log_type)
             return {"status": "duplicate"}
 
         try:
@@ -213,7 +232,7 @@ async def razorpay_webhook(request: Request):
                 )
             conn.commit()
         except Exception as exc:
-            logger.exception("Webhook processing failed for event %s (%s)", event_id, event_type)
+            logger.error("Razorpay webhook event_id=%s event_type=%s result=processing_failed error_class=%s", log_id, log_type, type(exc).__name__)
             if not conn.closed:
                 conn.rollback()
             # Remove deduplication entry so Razorpay can retry the event.
@@ -225,7 +244,7 @@ async def razorpay_webhook(request: Request):
                     )
                 conn.commit()
             except Exception:
-                logger.exception("Could not reset failed webhook event %s", event_id)
+                logger.error("Razorpay webhook event_id=%s result=retry_registration_failed", log_id)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Webhook processing failed",
@@ -234,4 +253,5 @@ async def razorpay_webhook(request: Request):
         if not conn.closed:
             conn.close()
 
+    logger.info("Razorpay webhook event_id=%s event_type=%s result=processed", log_id, log_type)
     return {"status": "processed"}

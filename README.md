@@ -70,6 +70,82 @@ Swagger:
 
 ### Payments
 
+#### Monthly Autopay setup
+
+The local regression suite and signed synthetic webhook tests cover checkout,
+duplicate protection, and renewal processing. Team testing still needs to
+confirm genuine Razorpay Test webhook delivery and signature verification,
+capture of the first recurring payment, and automatic renewal with the
+expected expiry and next billing date. Verify these without manually
+reconciling the test payments.
+
+For the normal local setup, serve the repository root on port 5500 and run
+FastAPI on port 8000. Use `127.0.0.1` consistently for both URLs. Set
+`FRONTEND_URL=http://127.0.0.1:5500/Frontend`,
+`BACKEND_URL=http://127.0.0.1:8000`, and `COOKIE_SECURE=false` for local HTTP.
+Keep your existing database connection and authentication settings.
+If the frontend server serves the `Frontend` directory itself, open
+`http://127.0.0.1:5500/index.html` and set
+`FRONTEND_URL=http://127.0.0.1:5500`. The configured frontend URL must resolve
+to the same directory as `reset-password.html` so emailed reset links work.
+
+For an existing standalone `beevolve_auth`, take a backup and confirm the
+target database in pgAdmin. Apply only the additive migrations in this order:
+`04_razorpay_environment_plan_ids.sql`, then `06_recurring_checkout_plans.sql`.
+Apply `08_recurring_checkout_reference.sql` before using recurring checkout.
+It adds order metadata so unfinished Autopay checkout can be resumed safely.
+An older pending order without a stored provider reference requires review
+before another recurring enrollment is allowed for the same product.
+If Razorpay creation times out, keep the pending reservation. In Test Mode,
+find the subscription whose notes contain that exact local order ID. Confirm
+the same account, plan, amount and currency before backfilling
+`checkout_subscription_id` and `checkout_razorpay_mode` under the same
+user/product advisory lock. A created subscription can then be resumed. If
+Razorpay confirms that the request did not create a subscription and cannot
+still complete, support can mark only that unlinked, unpaid reservation
+`failed` under the same lock. An ambiguous timeout alone is insufficient
+evidence to release the reservation.
+The second migration leaves existing plans eligible for one-time checkout.
+Keep the ₹10 seed fixture in the isolated QA database. Add monthly rows to a
+teammate's local database only after agreeing on the prices for that database.
+
+1. On your development database, apply the Razorpay environment Plan ID migration
+   if needed, then apply `database/06_recurring_checkout_plans.sql` followed by
+   `database/08_recurring_checkout_reference.sql`.
+2. Register the paid service in `mst_product` and configure its one-time plan
+   in `mst_plan` as usual. Keep existing plan prices and access periods intact.
+3. After monthly pricing is approved, add an active plan for the same product
+   with `recurring_only = TRUE`, `plan_interval = 'monthly'`, and the approved
+   amount in minor units, currency and access duration. Keep one active
+   recurring-only plan per product. An existing approved monthly plan can
+   retain its current checkout behavior and be linked directly.
+4. In Razorpay Test Mode, reuse a matching monthly Plan if one exists. If none
+   exists, obtain approval before creating one. From `Backend`, with
+   `APP_ENV=development`, run:
+
+       python -m provision_razorpay_plan <postgres-plan-uuid> --provider-plan-id <razorpay-test-plan-id>
+
+   The command verifies the ID, price, currency and single-month billing interval.
+   Run it without the flag to revalidate an already linked plan. The command
+   only reads Razorpay Test Plans and writes the local Test Plan ID. Live IDs
+   remain separate. Changing PostgreSQL pricing does not change a Razorpay Plan.
+   Teammates using the same Razorpay Test account can link the same provider
+   IDs in their own databases. With separate accounts, check that account's
+   existing Plans first and reuse a match before creating a new one. Each local
+   database requires a distinct provider Plan ID for each linked plan row.
+
+For Google sign-in, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` privately.
+Set `GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/api/auth/oauth/google/callback`
+and register that exact URI on the Google OAuth client. Restart FastAPI after
+changing local configuration. For password reset, use **Forgot password** on
+the login page. The backend sends the reset link through its configured SMTP
+account, and the link opens under `FRONTEND_URL`.
+
+5. Open the services catalog, choose the service, and confirm checkout displays
+   the one-time price with Monthly Autopay unchecked. Select it to verify the
+   monthly price and consent for 12 payments. Use Test credentials for checkout
+   and webhook verification. Future products appear from the active plan catalog.
+
 One-time payment order creation and verification are provided by
 `/api/payments`. Active plans and PostgreSQL prices are returned by
 `GET /api/subscriptions/plans`; checkout sends the selected PostgreSQL `plan_id`.
