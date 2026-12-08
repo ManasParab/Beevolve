@@ -213,8 +213,6 @@ async def razorpay_webhook(request: Request):
                 (event_id, event_type, json.dumps(payload)),
             )
             reg_row = cur.fetchone()
-        conn.commit()
-
         if not reg_row or reg_row["registered"] is not True:
             logger.info("Razorpay webhook event_id=%s event_type=%s result=duplicate", log_id, log_type)
             return {"status": "duplicate"}
@@ -235,16 +233,7 @@ async def razorpay_webhook(request: Request):
             logger.error("Razorpay webhook event_id=%s event_type=%s result=processing_failed error_class=%s", log_id, log_type, type(exc).__name__)
             if not conn.closed:
                 conn.rollback()
-            # Remove deduplication entry so Razorpay can retry the event.
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "DELETE FROM public.webhook_events WHERE event_id = %s",
-                        (event_id,),
-                    )
-                conn.commit()
-            except Exception:
-                logger.error("Razorpay webhook event_id=%s result=retry_registration_failed", log_id)
+            # Rollback also removes registration so Razorpay can retry.
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Webhook processing failed",
