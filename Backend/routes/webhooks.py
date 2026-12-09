@@ -39,6 +39,8 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
     subscription = payload.get("payload", {}).get("subscription", {}).get("entity", {})
 
     if event_type == "payment.captured":
+        if payment.get("status") != "captured" or type(payment.get("amount")) is not int or payment["amount"] <= 0:
+            raise RuntimeError("Capture event must contain a captured payment with a positive amount")
         provider_order_id = payment.get("order_id")
         payment_id = payment.get("id")
         if not provider_order_id or not payment_id:

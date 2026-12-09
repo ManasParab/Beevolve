@@ -1061,7 +1061,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         webhook_routes.dispatch_event(
             self.conn,
             "payment.captured",
-            {"payload": {"payment": {"entity": {"order_id": "order_autopay_missing", "id": "pay_auto_1", "amount": 49900}}}},
+            {"payload": {"payment": {"entity": {"order_id": "order_autopay_missing", "id": "pay_auto_1", "amount": 49900, "status": "captured"}}}},
         )
         webhook_routes.dispatch_event(
             self.conn,

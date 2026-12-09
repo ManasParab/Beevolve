@@ -7,6 +7,19 @@ from routes import subscriptions, webhooks
 
 
 class TestSubscriptionLinkage(TestCase):
+    def test_capture_event_rejects_unpaid_payment_before_database_changes(self):
+        for status, amount in (("authorized", 100), ("captured", 0)):
+            with self.subTest(status=status, amount=amount):
+                conn = MagicMock()
+                with self.assertRaisesRegex(RuntimeError, "captured payment"):
+                    webhooks.dispatch_event(conn, "payment.captured", {
+                        "payload": {"payment": {"entity": {
+                            "id": "pay_test", "order_id": "order_test",
+                            "status": status, "amount": amount,
+                        }}},
+                    })
+                self.assertEqual(conn.mock_calls, [])
+
     @patch.object(subscriptions, "client")
     def test_zero_emandate_is_pending_without_writing_access(self, client):
         order_id = str(uuid4())
