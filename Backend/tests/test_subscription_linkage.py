@@ -41,7 +41,9 @@ class TestSubscriptionLinkage(TestCase):
             razorpay_subscription_id="sub_test", razorpay_payment_id="pay_test",
             razorpay_signature="signature",
         )
-        result = subscriptions.verify_subscription(data, user_id="owner", conn=conn)
+        with patch.object(subscriptions, "settings") as mock_settings:
+            mock_settings.razorpay_mode = "live"
+            result = subscriptions.verify_subscription(data, user_id="owner", conn=conn)
         self.assertTrue(result["pending"])
         self.assertFalse(result["success"])
         self.assertEqual(result["message"], "Mandate authorized. Your first ₹10 payment is not confirmed yet.")

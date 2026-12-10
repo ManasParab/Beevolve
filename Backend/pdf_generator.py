@@ -310,15 +310,29 @@ def _build_story(
             if line:
                 story.append(Paragraph(f"&bull;&nbsp; {_safe_html(line)}", s_bullet))
 
-    for custom in (structured.get("customSections") or []):
+    for custom in (structured.get("customSections") or structured.get("additional") or []):
         title = _clean_text(custom.get("title"))
-        items = custom.get("items") or []
-        if title and items:
+        entries = custom.get("entries") or custom.get("items") or []
+        if title and entries:
             add_section_header(title)
-            for item in items:
-                txt = _clean_text(item if isinstance(item, str) else item.get("text") or item.get("title"))
-                if txt:
-                    story.append(Paragraph(f"&bull;&nbsp; {_safe_html(txt)}", s_bullet))
+            for item in entries:
+                if isinstance(item, str):
+                    txt = _clean_text(item)
+                    if txt:
+                        story.append(Paragraph(f"&bull;&nbsp; {_safe_html(txt)}", s_bullet))
+                elif isinstance(item, dict):
+                    head = _clean_text(item.get("title") or item.get("text"))
+                    sub = _clean_text(item.get("subtitle"))
+                    dt = _clean_text(item.get("dates"))
+                    bullets = item.get("bullets") or []
+                    if head or dt:
+                        add_two_col_row(_safe_html(head or sub), _safe_html(dt))
+                    if sub and head:
+                        story.append(Paragraph(_safe_html(sub), s_sub))
+                    for b in bullets:
+                        b_txt = _clean_text(b)
+                        if b_txt:
+                            story.append(Paragraph(f"&bull;&nbsp; {_safe_html(b_txt)}", s_bullet))
 
     return story
 

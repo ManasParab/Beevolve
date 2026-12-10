@@ -35,6 +35,15 @@ logger = logging.getLogger(__name__)
 require_resume_architect = require_active_service("resume-architect")
 
 
+@router.get("/services/resume-architect/logo.png")
+def serve_resume_architect_logo():
+    """Serve Beevolve brand logo for the Resume Architect UI."""
+    logo_path = RESUME_ARCHITECT_DIR / "beevolve-logo.png"
+    if not logo_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found.")
+    return FileResponse(logo_path, media_type="image/png")
+
+
 @router.get("/services/resume-architect")
 def serve_resume_architect_page(
     request: Request,
@@ -85,11 +94,11 @@ def _fetch_plan_and_limits(conn: psycopg.Connection, user_id: str) -> dict | Non
             """
             SELECT pr.name AS product_name,
                    pl.plan_interval,
-                   COALESCE(l.daily_download_limit, 25) AS daily_download_limit,
-                   COALESCE(l.monthly_download_limit, 250) AS monthly_download_limit,
+                   COALESCE(l.daily_download_limit, -1) AS daily_download_limit,
+                   COALESCE(l.monthly_download_limit, -1) AS monthly_download_limit,
                    COALESCE(l.allowed_formats, '["pdf","docx","txt"]'::jsonb) AS allowed_formats,
                    COALESCE(l.watermark_required, FALSE) AS watermark_required,
-                   COALESCE(l.ai_audit_limit, 100) AS ai_audit_limit
+                   COALESCE(l.ai_audit_limit, 25) AS ai_audit_limit
               FROM public.subscriptions s
               JOIN public.mst_product pr ON pr.id = s.product_id
               JOIN public.mst_plan pl ON pl.id = s.plan_id
@@ -141,6 +150,68 @@ def _fetch_usage_counts(conn: psycopg.Connection, user_id: str) -> tuple[int, in
     return daily_usage, monthly_usage
 
 
+def _fetch_ai_credit_usage(conn: psycopg.Connection, user_id: str) -> int:
+    """Count AI credits consumed by user_id today (UTC)."""
+    day_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT COALESCE(SUM(credits_used), 0) AS used
+              FROM public.resume_ai_usage
+             WHERE user_id = %s
+               AND status = 'completed'
+               AND created_date >= %s
+            """,
+            (user_id, day_start),
+        )
+        row = cur.fetchone()
+    return int(row["used"] or 0) if row else 0
+
+
+def _ensure_ai_credits_available(conn: psycopg.Connection, user_id: str, credits: int = 1) -> tuple[int, int]:
+    """Verify the user has enough AI credits before calling the LLM."""
+    plan_info = _fetch_plan_and_limits(conn, user_id)
+    if not plan_info:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No active subscription.")
+    ai_limit = int(plan_info.get("ai_audit_limit") or 25)
+    ai_used = _fetch_ai_credit_usage(conn, user_id)
+    if ai_limit != -1 and ai_used + credits > ai_limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Daily AI credit limit ({ai_limit}) reached. Exports remain unlimited.",
+        )
+    return ai_used, ai_limit
+
+
+def _consume_ai_credit(
+    conn: psycopg.Connection,
+    user_id: str,
+    action_type: str,
+    model: str | None = None,
+    credits: int = 1,
+) -> dict:
+    """Enforce the user's AI credit quota and deduct 1 credit for an AI operation."""
+    ai_used, ai_limit = _ensure_ai_credits_available(conn, user_id, credits)
+
+    usage_id = str(uuid.uuid4())
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO public.resume_ai_usage
+              (id, user_id, action_type, credits_used, model, status)
+            VALUES (%s, %s, %s, %s, %s, 'completed')
+            """,
+            (usage_id, user_id, action_type, credits, model),
+        )
+    conn.commit()
+    new_used = ai_used + credits
+    return {
+        "used": new_used,
+        "limit": ai_limit,
+        "remaining": -1 if ai_limit == -1 else max(0, ai_limit - new_used),
+    }
+
+
 @router.get("/api/user/{requested_user_id}/limits")
 def get_user_limits(
     requested_user_id: str,
@@ -159,6 +230,8 @@ def get_user_limits(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No active subscription.")
 
     daily_usage, monthly_usage = _fetch_usage_counts(conn, user_id)
+    ai_used = _fetch_ai_credit_usage(conn, user_id)
+    ai_limit = int(plan_info["ai_audit_limit"])
     allowed_formats = plan_info["allowed_formats"]
     if isinstance(allowed_formats, str):
         import json
@@ -167,15 +240,18 @@ def get_user_limits(
     return {
         "plan_name": f"{plan_info['product_name']} ({plan_info['plan_interval']})",
         "limits": {
-            "daily_download_limit": int(plan_info["daily_download_limit"]),
-            "monthly_download_limit": int(plan_info["monthly_download_limit"]),
+            "daily_download_limit": -1,
+            "monthly_download_limit": -1,
             "allowed_formats": allowed_formats,
             "watermark_required": bool(plan_info["watermark_required"]),
-            "ai_audit_limit": int(plan_info["ai_audit_limit"]),
+            "ai_audit_limit": ai_limit,
+            "daily_ai_credit_limit": ai_limit,
         },
         "usage": {
             "daily_downloads": daily_usage,
             "monthly_downloads": monthly_usage,
+            "daily_ai_credits_used": ai_used,
+            "daily_ai_credits_remaining": -1 if ai_limit == -1 else max(0, ai_limit - ai_used),
         },
     }
 
@@ -205,15 +281,6 @@ async def log_download(
             status_code=403,
             content={"error": f"Format {export_format.upper()} not allowed on your plan."},
         )
-
-    daily_usage, monthly_usage = _fetch_usage_counts(conn, user_id)
-    daily_limit = int(plan_info["daily_download_limit"])
-    monthly_limit = int(plan_info["monthly_download_limit"])
-
-    if daily_limit != -1 and daily_usage >= daily_limit:
-        return JSONResponse(status_code=429, content={"error": "Daily download limit reached"})
-    if monthly_limit != -1 and monthly_usage >= monthly_limit:
-        return JSONResponse(status_code=429, content={"error": "Monthly download limit reached"})
 
     dl_id = str(uuid.uuid4())
     with conn.cursor() as cur:
@@ -249,14 +316,6 @@ async def export_ats_pdf(
         allowed_formats = json.loads(allowed_formats)
     if "pdf" not in allowed_formats:
         return JSONResponse(status_code=403, content={"error": "Format PDF not allowed on your plan."})
-
-    daily_usage, monthly_usage = _fetch_usage_counts(conn, user_id)
-    daily_limit = int(plan_info["daily_download_limit"])
-    monthly_limit = int(plan_info["monthly_download_limit"])
-    if daily_limit != -1 and daily_usage >= daily_limit:
-        return JSONResponse(status_code=429, content={"error": "Daily download limit reached"})
-    if monthly_limit != -1 and monthly_usage >= monthly_limit:
-        return JSONResponse(status_code=429, content={"error": "Monthly download limit reached"})
 
     pdf_bytes = generate_ats_pdf_bytes(
         structured_resume=payload.get("structured_resume"),
@@ -294,9 +353,10 @@ async def export_ats_pdf(
 @router.post("/api/extract-resume")
 async def extract_resume_endpoint(
     request: Request,
-    _user_id: str = Depends(require_resume_architect),
+    user_id: str = Depends(require_resume_architect),
+    conn: psycopg.Connection = Depends(get_db),
 ):
-    """Extract structured resume data (protected by active subscription)."""
+    """Extract structured resume data (protected by active subscription; consumes 1 AI credit)."""
     body = await request.body()
     if len(body) > 25 * 1024 * 1024:
         return JSONResponse(status_code=413, content={"status": "error", "raw": "Request entity too large."})
@@ -311,11 +371,15 @@ async def extract_resume_endpoint(
 
     server_key = os.environ.get("OPENROUTER_API_KEY")
     file_name = payload.get("fileName", "")
-    model = payload.get("model") or os.environ.get("OPENROUTER_MODEL") or "google/gemini-2.5-flash"
+    model = payload.get("model") or os.environ.get("OPENROUTER_MODEL") or "openrouter/free"
 
     try:
+        _ensure_ai_credits_available(conn, user_id)
         structured_data = await extract_structured_resume(raw_text, file_name, server_key, model)
-        return JSONResponse(content={"status": "success", "data": structured_data})
+        ai_credits = _consume_ai_credit(conn, user_id, "extract_resume", model=model)
+        return JSONResponse(content={"status": "success", "data": structured_data, "ai_credits": ai_credits})
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Resume extraction failed")
         return JSONResponse(
@@ -327,9 +391,10 @@ async def extract_resume_endpoint(
 @router.post("/api/diagnose")
 async def diagnose_endpoint(
     request: Request,
-    _user_id: str = Depends(require_resume_architect),
+    user_id: str = Depends(require_resume_architect),
+    conn: psycopg.Connection = Depends(get_db),
 ):
-    """Run AI resume diagnosis (protected by active subscription)."""
+    """Run AI resume diagnosis (protected by active subscription; consumes 1 AI credit)."""
     body = await request.body()
     if len(body) > 25 * 1024 * 1024:
         return JSONResponse(status_code=413, content={"status": "error", "raw": "Request entity too large."})
@@ -339,10 +404,17 @@ async def diagnose_endpoint(
         return JSONResponse(status_code=400, content={"status": "error", "raw": "Invalid JSON body."})
 
     server_key = os.environ.get("OPENROUTER_API_KEY")
+    model = payload.get("model") or os.environ.get("OPENROUTER_MODEL") or "openrouter/free"
 
     try:
+        _ensure_ai_credits_available(conn, user_id)
         result = await diagnose_resume(payload, server_key)
+        ai_credits = _consume_ai_credit(conn, user_id, "diagnose", model=model)
+        if isinstance(result, dict):
+            result["ai_credits"] = ai_credits
         return JSONResponse(content=result)
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Resume diagnosis failed")
         return JSONResponse(

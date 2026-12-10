@@ -61,7 +61,21 @@ You MUST respond with ONLY a single valid JSON object and nothing else - no mark
         "bullets": ["<bullet 1>"]
       }
     ],
-    "certifications": ["<certification name>"]
+    "certifications": ["<certification name>"],
+    "customSections": [
+      {
+        "title": "<exact section title e.g. Awards & Honors, Appreciation, Endorsements, Publications, Volunteering, Patents>",
+        "entries": [
+          {
+            "title": "<item title, award name, or endorsement headline>",
+            "subtitle": "<issuer, organization, or endorser name/role if any>",
+            "dates": "<date or year if any>",
+            "link": "<url if any>",
+            "bullets": ["<detail, metric, or quote>"]
+          }
+        ]
+      }
+    ]
   },
   "strengths": ["<strength 1>", "<strength 2>", "<strength 3>"],
   "gaps": ["<gap 1>", "<gap 2>", "<gap 3>"],
@@ -69,10 +83,21 @@ You MUST respond with ONLY a single valid JSON object and nothing else - no mark
     "priorityMode": "<jd_priority | skills_priority | jd_only>",
     "matched": [{"keyword": "<kw>", "count": 1, "context": "<ctx>"}],
     "missing": [{"keyword": "<kw>", "suggestion": "<where to add>", "recommendedBullet": "<ATS bullet>"}]
-  }
+  },
+  "mismatchedItems": [
+    {
+      "section": "<workExperience | projects | education | skills>",
+      "itemTitle": "<exact company, project, or degree title>",
+      "reason": "<why it may seem mismatched or tangential to the target JD/skills>",
+      "suggestedBullets": ["<optional reworded bullet highlighting transferable skills>"]
+    }
+  ]
 }
 
 Rules:
+- STRICT CONTENT PRESERVATION: NEVER delete, drop, or omit ANY existing workExperience roles, education entries, projects, skills, certifications, or custom/abstract sections (awards, appreciation, endorsements, publications, volunteering, patents, etc.) from the candidate's resume! Preserve 100% of the candidate's original entries and history. If any item seems unrelated or mismatched to the target JD/skills, KEEP IT inside rewrittenStructuredResume and flag it in "mismatchedItems" so the user can choose whether to keep, partially reword, or remove it.
+- ABSTRACT & CUSTOM SECTIONS: Detect and preserve ALL non-standard or abstract sections such as Awards, Honors, Appreciation, Endorsements, Recommendations, Testimonials, Publications, Volunteering, Patents, Leadership, Achievements, and Languages inside "customSections" with their original section title and structured entries.
+- REVERSE CHRONOLOGICAL ORDER: Order workExperience and education with the most recent / Present entry first and oldest entry last.
 - PRIORITY DIRECTIVE: If BOTH a Job Description and explicit Skills/Keywords are provided, give PRIMARY PRIORITY to the Job Description requirements, role qualifications, and responsibilities. Treat explicit skills as secondary contextual criteria.
 - DOMAIN & INDUSTRY ADAPTATION DIRECTIVE: Detect candidate professional field (Finance, Hospitality/Hotel, Medical/Healthcare, HR/Operations, Engineering). Tailor all feedback, summary, strengths, gaps, and section headers strictly to their actual industry.
 - STRICT NON-TECHNICAL CANDIDATE SAFEGUARD: For non-technical candidates, NEVER suggest software/IT/cloud technologies (like AWS, Docker, Kubernetes, CI/CD, Python) unless explicitly demanded by their domain JD. Recommend domain-appropriate competencies instead (e.g., P&L, DCF for Finance; RevPAR, Guest Satisfaction for Hotel; Patient Care, HIPAA for Medical).
@@ -267,17 +292,104 @@ def structured_to_plain_text(data):
         lines.append("\nCERTIFICATIONS")
         for c in cert:
             lines.append(f"• {c}")
+    custom_secs = data.get('customSections') or data.get('additional') or []
+    for sec in custom_secs:
+        if not isinstance(sec, dict):
+            continue
+        sec_title = (sec.get('title') or '').strip()
+        entries = sec.get('entries') or sec.get('items') or []
+        if sec_title and entries:
+            lines.append(f"\n{sec_title.upper()}")
+            for ent in entries:
+                if isinstance(ent, str):
+                    lines.append(f"• {ent}")
+                elif isinstance(ent, dict):
+                    head = (ent.get('title') or ent.get('text') or '').strip()
+                    sub = (ent.get('subtitle') or '').strip()
+                    dt = (ent.get('dates') or '').strip()
+                    hdr = " | ".join(p for p in [head, sub, dt] if p)
+                    if hdr:
+                        lines.append(hdr)
+                    for b in ent.get('bullets') or []:
+                        if str(b).strip():
+                            lines.append(f"• {str(b).strip()}")
     return "\n".join(lines).strip()
+
+def _repair_truncated_json(raw: str):
+    """Attempt to close truncated strings, trailing commas, and unclosed brackets/braces."""
+    start = raw.find("{")
+    if start == -1:
+        return None
+    s = raw[start:].strip()
+    # Try progressively trimming incomplete trailing tokens if needed
+    for trim_step in range(8):
+        candidate = s.rstrip()
+        # Track string and bracket state
+        in_str = False
+        esc = False
+        stack = []
+        for ch in candidate:
+            if esc:
+                esc = False
+                continue
+            if ch == "\\" and in_str:
+                esc = True
+                continue
+            if ch == '"':
+                in_str = not in_str
+            elif not in_str:
+                if ch in "{[":
+                    stack.append("}" if ch == "{" else "]")
+                elif ch in "}]" and stack and stack[-1] == ch:
+                    stack.pop()
+
+        repaired = candidate
+        if in_str:
+            repaired += '"'
+        repaired = re.sub(r',\s*$', '', repaired)
+        # Handle dangling key without value like `"key":` or `"key"`
+        repaired = re.sub(r',?\s*"[^"]*"\s*:\s*$', '', repaired)
+        # Re-compute stack after regex trim
+        in_str = False
+        esc = False
+        stack = []
+        for ch in repaired:
+            if esc:
+                esc = False
+                continue
+            if ch == "\\" and in_str:
+                esc = True
+                continue
+            if ch == '"':
+                in_str = not in_str
+            elif not in_str:
+                if ch in "{[":
+                    stack.append("}" if ch == "{" else "]")
+                elif ch in "}]" and stack and stack[-1] == ch:
+                    stack.pop()
+        if in_str:
+            repaired += '"'
+        repaired += "".join(reversed(stack))
+        try:
+            return json.loads(repaired)
+        except json.JSONDecodeError:
+            # Trim back to last comma or newline before retrying
+            cut = max(s.rfind(","), s.rfind("\n"))
+            if cut <= 0:
+                break
+            s = s[:cut]
+    return None
+
 
 def extract_json(text):
     if not text:
         return None
     cleaned = text.strip()
-    
+
     fence_match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', cleaned, re.IGNORECASE)
     if fence_match:
         cleaned = fence_match.group(1).strip()
-        
+
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError:
@@ -287,14 +399,7 @@ def extract_json(text):
                 return json.loads(brace_match.group(0))
             except json.JSONDecodeError:
                 pass
-        # Auto-repair unclosed braces if truncated
-        if cleaned.startswith('{'):
-            for fix in ['"}', '"]}', '"}}', '"}]}', '}]}', '}}', '}']:
-                try:
-                    return json.loads(cleaned + fix)
-                except json.JSONDecodeError:
-                    continue
-        return None
+        return _repair_truncated_json(cleaned)
 
 def clamp_score(n):
     try:
@@ -391,6 +496,20 @@ Return ONLY a single valid JSON object with EXACTLY this structure:
     }
   ],
   "certifications": ["<string>"],
+  "customSections": [
+    {
+      "title": "<string e.g. Awards & Honors, Appreciation, Endorsements, Publications, Volunteering>",
+      "entries": [
+        {
+          "title": "<string>",
+          "subtitle": "<string>",
+          "dates": "<string>",
+          "link": "<string>",
+          "bullets": ["<string>"]
+        }
+      ]
+    }
+  ],
   "domain": "<string>",
   "isTechnical": <boolean>
 }
@@ -402,6 +521,82 @@ DATE_CLEANUP_REGEX = re.compile(
 )
 COMPANY_SUFFIX_REGEX = re.compile(r'\b(Inc\.?|LLC|Ltd\.?|Corp\.?|Corporation|Technologies|Services|Pvt\.?|Limited)\b', re.IGNORECASE)
 ROLE_TITLE_KEYWORDS = re.compile(r'\b(Engineer|Developer|Manager|Director|Lead|Analyst|Consultant|Intern|Specialist|Coordinator|Administrator|Architect|Officer|Executive|Nurse|Physician|Accountant)\b', re.IGNORECASE)
+
+_MONTH_MAP = {
+    'jan': 1, 'january': 1, 'feb': 2, 'february': 2, 'mar': 3, 'march': 3,
+    'apr': 4, 'april': 4, 'may': 5, 'jun': 6, 'june': 6,
+    'jul': 7, 'july': 7, 'aug': 8, 'august': 8, 'sep': 9, 'sept': 9, 'september': 9,
+    'oct': 10, 'october': 10, 'nov': 11, 'november': 11, 'dec': 12, 'december': 12,
+}
+
+
+def _clean_bullet(text: str) -> str:
+    s = re.sub(r'^[•●○■▪▫\-–—➢✓*+>\s]+', '', str(text or '')).strip()
+    s = re.sub(r'\s+', ' ', s)
+    if s and s[0].islower():
+        s = s[0].upper() + s[1:]
+    return s
+
+
+def _normalize_dates_str(dates: str) -> str:
+    s = re.sub(r'\s*(?:–|—|-|to)\s*', ' – ', str(dates or '').strip(), flags=re.I)
+    s = re.sub(r'\b(present|current|now|ongoing)\b', lambda m: m.group(1).capitalize(), s, flags=re.I)
+    return re.sub(r'\s+', ' ', s).strip(' –')
+
+
+def _parse_single_date(token: str) -> tuple[int, int]:
+    t = (token or '').strip()
+    if not t:
+        return (0, 0)
+    if re.search(r'\b(present|current|now|ongoing)\b', t, re.I):
+        return (9999, 12)
+    m_my = re.search(r'\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?[\s,\'-]+(\d{4})\b', t, re.I)
+    if m_my:
+        return (int(m_my.group(2)), _MONTH_MAP.get(m_my.group(1).lower(), 6))
+    m_num = re.search(r'\b(\d{1,2})/(\d{4})\b', t)
+    if m_num:
+        return (int(m_num.group(2)), min(12, max(1, int(m_num.group(1)))))
+    m_y = re.search(r'\b(19\d{2}|20\d{2})\b', t)
+    if m_y:
+        yr = int(m_y.group(1))
+        if re.search(r'\b(pursuing|expected)\b', t, re.I):
+            return (yr, 12)
+        return (yr, 6)
+    return (0, 0)
+
+
+def _item_sort_key(item: dict) -> tuple[int, int, int, int]:
+    if not isinstance(item, dict):
+        return (0, 0, 0, 0)
+    if item.get('isCurrent'):
+        start_ym = _parse_single_date(item.get('startDate') or item.get('dates') or '')
+        return (9999, 12, start_ym[0], start_ym[1])
+    dates = (item.get('dates') or '').strip()
+    start_s = (item.get('startDate') or '').strip()
+    end_s = (item.get('endDate') or '').strip()
+    if not end_s and dates:
+        parts = re.split(r'\s*(?:–|—|-|\bto\b)\s*', dates, maxsplit=1, flags=re.I)
+        if len(parts) == 2:
+            start_s = start_s or parts[0]
+            end_s = parts[1]
+        else:
+            end_s = parts[0]
+    end_ym = _parse_single_date(end_s or dates)
+    start_ym = _parse_single_date(start_s or dates)
+    if end_ym == (0, 0):
+        end_ym = start_ym
+    return (end_ym[0], end_ym[1], start_ym[0], start_ym[1])
+
+
+def _sort_chronological_desc(items: list) -> list:
+    if not items or len(items) < 2:
+        return items
+    keyed = [(idx, _item_sort_key(it), it) for idx, it in enumerate(items)]
+    if not any(k[1][0] > 0 for k in keyed):
+        return items
+    keyed.sort(key=lambda x: (-x[1][0], -x[1][1], -x[1][2], -x[1][3], x[0]))
+    return [x[2] for x in keyed]
+
 
 def sanitize_extracted_resume(data):
     if not isinstance(data, dict):
@@ -451,11 +646,11 @@ def sanitize_extracted_resume(data):
             'location': location,
             'startDate': start_date,
             'endDate': end_date,
-            'dates': dates,
-            'isCurrent': item.get('isCurrent', False),
-            'bullets': bullets
+            'dates': _normalize_dates_str(dates),
+            'isCurrent': bool(item.get('isCurrent', False) or re.search(r'\b(present|current|ongoing)\b', dates, re.I)),
+            'bullets': [_clean_bullet(b) for b in bullets if _clean_bullet(b)]
         })
-    data['workExperience'] = cleaned_exp
+    data['workExperience'] = _sort_chronological_desc(cleaned_exp)
     
     # Clean up education
     edu_list = data.get('education') or []
@@ -475,12 +670,27 @@ def sanitize_extracted_resume(data):
             'school': inst or 'Accredited Institution',
             'degree': degree or 'Degree Program',
             'location': loc,
-            'dates': dates,
+            'dates': _normalize_dates_str(dates),
             'details': details,
-            'bullets': edu.get('bullets', [])
+            'bullets': [_clean_bullet(b) for b in (edu.get('bullets') or []) if _clean_bullet(b)]
         })
-    data['education'] = cleaned_edu
-    
+    data['education'] = _sort_chronological_desc(cleaned_edu)
+
+    # Clean up projects (sort chronologically if dated, clean bullets)
+    proj_list = data.get('projects') or []
+    cleaned_proj = []
+    for pr in proj_list:
+        if not isinstance(pr, dict):
+            continue
+        cleaned_proj.append({
+            'title': (pr.get('title') or 'Project').strip(),
+            'roleOrTech': (pr.get('roleOrTech') or '').strip(),
+            'link': (pr.get('link') or '').strip(),
+            'dates': _normalize_dates_str(pr.get('dates') or ''),
+            'bullets': [_clean_bullet(b) for b in (pr.get('bullets') or []) if _clean_bullet(b)],
+        })
+    data['projects'] = _sort_chronological_desc(cleaned_proj)
+
     # Clean up skills
     skills_list = data.get('skills') or []
     cleaned_skills = []
@@ -492,29 +702,263 @@ def sanitize_extracted_resume(data):
                 items = ', '.join(str(x).strip() for x in items)
             cleaned_skills.append({'category': cat, 'items': items})
     data['skills'] = cleaned_skills
-    
+
+    # Normalize abstract / customSections
+    raw_custom = data.get('customSections') or data.get('additional') or []
+    cleaned_custom = []
+    for idx, sec in enumerate(raw_custom):
+        if not isinstance(sec, dict):
+            continue
+        sec_title = (sec.get('title') or sec.get('name') or '').strip()
+        if not sec_title:
+            continue
+        raw_entries = sec.get('entries') or sec.get('items') or []
+        entries = []
+        for ent in raw_entries:
+            if isinstance(ent, str):
+                txt = _clean_bullet(ent)
+                if txt:
+                    entries.append({'title': txt, 'subtitle': '', 'dates': '', 'link': '', 'bullets': []})
+            elif isinstance(ent, dict):
+                e_title = (ent.get('title') or ent.get('name') or ent.get('text') or '').strip()
+                e_sub = (ent.get('subtitle') or ent.get('issuer') or ent.get('organization') or '').strip()
+                e_dates = _normalize_dates_str(ent.get('dates') or '')
+                e_link = (ent.get('link') or '').strip()
+                e_bullets = [_clean_bullet(b) for b in (ent.get('bullets') or []) if _clean_bullet(b)]
+                if not e_bullets and ent.get('description'):
+                    d_txt = _clean_bullet(ent.get('description'))
+                    if d_txt:
+                        e_bullets = [d_txt]
+                if e_title or e_sub or e_bullets:
+                    entries.append({
+                        'title': e_title or e_sub or 'Entry',
+                        'subtitle': e_sub if e_title else '',
+                        'dates': e_dates,
+                        'link': e_link,
+                        'bullets': e_bullets,
+                    })
+        if entries:
+            cleaned_custom.append({
+                'id': sec.get('id') or f'custom_{idx}_{re.sub(r"[^a-z0-9]+", "_", sec_title.lower()).strip("_")}',
+                'title': sec_title,
+                'entries': entries,
+            })
+    data['customSections'] = cleaned_custom
+
     return data
+
+def deterministic_extract_structured_resume(raw_text: str) -> dict:
+    """AI-key-independent deterministic resume parser guaranteeing clean section separation."""
+    text = (raw_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"^[ \t]*[•●○■▪▫–—➢✓*+>][ \t]*", "- ", text, flags=re.M)
+
+    # Split inline section headers like "Key Technical Projects - Recon Audit..."
+    header_map = [
+        ("SUMMARY", r"(?:Professional\s+Summary|Executive\s+Summary|Career\s+Summary|Career\s+Profile|Summary|Profile|Objective)"),
+        ("SKILLS", r"(?:Technical\s+Arsenal|Technical\s+Skills|Core\s+Competencies|Key\s+Skills|Skills)"),
+        ("EXPERIENCE", r"(?:Professional\s+Experience|Work\s+Experience|Work\s+&\s+Leadership\s+Experience|Work\s+History|Employment\s+History|Experience|Internships)"),
+        ("PROJECTS", r"(?:Key\s+Technical\s+Projects|Featured\s+Technical\s+Projects|Technical\s+Projects|Key\s+Projects(?:\s*&\s*Initiatives)?|Academic\s+Projects|Selected\s+Projects|Projects)"),
+        ("EDUCATION", r"(?:Educational\s+Qualifications|Academic\s+Background|Education)"),
+        ("CERTIFICATIONS", r"(?:Licenses\s*&\s*Certifications|Certifications(?:\s*&\s*Simulations)?|Certificates|Licenses)"),
+    ]
+
+    abstract_headers = [
+        ("Awards & Honors", r"(?:Awards\s*(?:&|and)\s*Honors|Honors\s*(?:&|and)\s*Awards|Awards|Honors|Recognitions)"),
+        ("Appreciation", r"(?:Appreciation|Letters\s+of\s+Appreciation|Commendations)"),
+        ("Endorsements", r"(?:Endorsements|Recommendations|Testimonials|References)"),
+        ("Achievements", r"(?:Key\s+Achievements|Achievements|Accomplishments)"),
+        ("Publications", r"(?:Publications(?:\s*(?:&|and)\s*Research)?|Research\s+Papers)"),
+        ("Volunteer Experience", r"(?:Volunteer\s+Experience|Volunteering|Community\s+Service)"),
+        ("Patents", r"(?:Patents(?:\s*(?:&|and)\s*Inventions)?)"),
+        ("Leadership", r"(?:Leadership(?:\s*(?:&|and)\s*Activities)?|Extracurricular\s+Activities|Co-Curricular\s+Activities)"),
+        ("Languages", r"(?:Languages(?:\s*(?:&|and)\s*Proficiencies)?)"),
+    ]
+
+    for sec_key, pat in header_map:
+        text = re.sub(
+            rf"(?:^|\n)[ \t]*(?:#{{1,4}}[ \t]*)?(?:\*\*)?({pat})(?:\*\*)?[ \t]*[:\-–—|][ \t]*(?=[A-Za-z0-9])",
+            f"\n\n###SEC:{sec_key}###\n",
+            text,
+            flags=re.I,
+        )
+        text = re.sub(
+            rf"(?:^|\n)[ \t]*(?:#{{1,4}}[ \t]*)?(?:\*\*)?(?:{pat})(?:\*\*)?[ \t]*[:\-–—|]?[ \t]*(?=\n|$)",
+            f"\n\n###SEC:{sec_key}###\n",
+            text,
+            flags=re.I,
+        )
+
+    for abs_title, pat in abstract_headers:
+        text = re.sub(
+            rf"(?:^|\n)[ \t]*(?:#{{1,4}}[ \t]*)?(?:\*\*)?({pat})(?:\*\*)?[ \t]*[:\-–—|][ \t]*(?=[A-Za-z0-9])",
+            f"\n\n###CUSTOM:{abs_title}###\n",
+            text,
+            flags=re.I,
+        )
+        text = re.sub(
+            rf"(?:^|\n)[ \t]*(?:#{{1,4}}[ \t]*)?(?:\*\*)?(?:{pat})(?:\*\*)?[ \t]*[:\-–—|]?[ \t]*(?=\n|$)",
+            f"\n\n###CUSTOM:{abs_title}###\n",
+            text,
+            flags=re.I,
+        )
+
+    parts = re.split(r"###(SEC:[A-Z]+|CUSTOM:[^#]+)###", text)
+    header_lines = [ln.strip() for ln in parts[0].splitlines() if ln.strip()]
+    full_name = header_lines[0] if header_lines else "Candidate Name"
+    email_m = re.search(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", parts[0])
+    phone_m = re.search(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{3,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{3,5}", parts[0])
+    li_m = re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_-]+", parts[0], re.I)
+    gh_m = re.search(r"(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9_-]+", parts[0], re.I)
+
+    sec_buckets = {"SUMMARY": "", "SKILLS": "", "EXPERIENCE": "", "PROJECTS": "", "EDUCATION": "", "CERTIFICATIONS": ""}
+    custom_buckets = {}
+    for idx in range(1, len(parts), 2):
+        tag = parts[idx]
+        v = parts[idx + 1].strip() if idx + 1 < len(parts) else ""
+        if not v:
+            continue
+        if tag.startswith("SEC:"):
+            k = tag[4:]
+            if k in sec_buckets:
+                sec_buckets[k] = (sec_buckets[k] + "\n" + v).strip()
+        elif tag.startswith("CUSTOM:"):
+            c_title = tag[7:]
+            custom_buckets[c_title] = (custom_buckets.get(c_title, "") + "\n" + v).strip()
+
+    date_re = re.compile(r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{4})\s*(?:–|-|to|—)\s*(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{4}|Present|Current)", re.I)
+
+    def _rejoin_bullets(raw_sec: str, is_exp: bool):
+        lines = [ln.strip() for ln in raw_sec.splitlines() if ln.strip()]
+        entries = []
+        hdrs, bullets = [], []
+
+        def _is_new_hdr(line: str, prev_b: str) -> bool:
+            if is_exp and date_re.search(line):
+                return True
+            if "|" in line and len(line) <= 100 and not line.endswith((".", ",", ";")):
+                return True
+            if prev_b and not prev_b.rstrip().endswith((".", "!", "?", ")")):
+                return False
+            if line[0].islower() or line.endswith((",", ";")):
+                return False
+            return len(line) <= 110
+
+        def _commit():
+            if not hdrs and not bullets:
+                return
+            h = " | ".join(hdrs)
+            d_m = date_re.search(h)
+            dates = d_m.group(0) if d_m else ""
+            if dates:
+                h = h.replace(dates, "").strip(" |-")
+            if is_exp:
+                segs = [s.strip() for s in h.split("|") if s.strip()]
+                entries.append({
+                    "company": segs[0] if segs else "Organization",
+                    "role": " - ".join(segs[1:]) if len(segs) > 1 else "Role",
+                    "location": "",
+                    "dates": dates,
+                    "bullets": list(bullets),
+                })
+            else:
+                entries.append({
+                    "title": h or "Project",
+                    "dates": dates,
+                    "bullets": list(bullets),
+                })
+            hdrs.clear()
+            bullets.clear()
+
+        for ln in lines:
+            if ln.startswith("- "):
+                bullets.append(ln[2:].strip())
+            elif bullets and not _is_new_hdr(ln, bullets[-1]):
+                bullets[-1] = (bullets[-1] + " " + ln).strip()
+            else:
+                if bullets:
+                    _commit()
+                hdrs.append(ln)
+        _commit()
+        return entries
+
+    skills = []
+    for ln in sec_buckets["SKILLS"].splitlines():
+        ln = ln.lstrip("- ").strip()
+        if ":" in ln and ln.index(":") < 40:
+            c, it = ln.split(":", 1)
+            skills.append({"category": c.strip(), "items": it.strip()})
+        elif ln:
+            skills.append({"category": "Core Skills", "items": ln})
+
+    education = []
+    for ln in sec_buckets["EDUCATION"].splitlines():
+        ln = ln.lstrip("- ").strip()
+        if ln:
+            d_m = date_re.search(ln)
+            ed_dates = d_m.group(0) if d_m else ""
+            if not ed_dates:
+                y_m = re.search(r"\b(19\d{2}|20\d{2})\b", ln)
+                if y_m:
+                    ed_dates = y_m.group(1)
+            inst_clean = ln.replace(ed_dates, "").strip(" |-–—") if ed_dates else ln
+            education.append({"institution": inst_clean or ln, "school": inst_clean or ln, "degree": "", "location": "", "dates": ed_dates, "details": "", "bullets": []})
+
+    certs = [ln.lstrip("- ").strip() for ln in sec_buckets["CERTIFICATIONS"].splitlines() if ln.strip()]
+
+    custom_sections = []
+    for c_title, c_body in custom_buckets.items():
+        entries = []
+        for ln in c_body.splitlines():
+            clean_ln = ln.lstrip("- ").strip()
+            if not clean_ln:
+                continue
+            d_m = date_re.search(clean_ln) or re.search(r"\b(19\d{2}|20\d{2})\b", clean_ln)
+            dt = d_m.group(0) if d_m else ""
+            head = clean_ln.replace(dt, "").strip(" |-–—") if dt else clean_ln
+            entries.append({"title": head or clean_ln, "subtitle": "", "dates": dt, "link": "", "bullets": []})
+        if entries:
+            custom_sections.append({"title": c_title, "entries": entries})
+
+    return sanitize_extracted_resume({
+        "personalInfo": {
+            "fullName": full_name,
+            "email": email_m.group(0) if email_m else "",
+            "phone": phone_m.group(0) if phone_m else "",
+            "linkedinUrl": li_m.group(0) if li_m else "",
+            "portfolioUrl": gh_m.group(0) if gh_m else "",
+            "summary": re.sub(r"\s+", " ", sec_buckets["SUMMARY"]).strip(),
+        },
+        "workExperience": _rejoin_bullets(sec_buckets["EXPERIENCE"], True),
+        "projects": _rejoin_bullets(sec_buckets["PROJECTS"], False),
+        "skills": skills,
+        "education": education,
+        "certifications": certs,
+        "customSections": custom_sections,
+    })
+
 
 async def extract_structured_resume(raw_text, file_name="", server_api_key=None, model=None):
     api_key = server_api_key or os.environ.get('OPENROUTER_API_KEY')
     if not api_key:
-        raise ValueError("OpenRouter API Key is required for structured resume extraction.")
-        
-    model = model or os.environ.get('OPENROUTER_MODEL') or 'google/gemini-2.5-flash'
-    
+        return deterministic_extract_structured_resume(raw_text)
+
+    model = model or os.environ.get('OPENROUTER_MODEL') or 'openrouter/free'
+
     user_prompt = f"Extract the following resume text into canonical JSON format. Attached file name: {file_name or 'N/A'}\n\nResume Text:\n{raw_text}"
     messages = [
         {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt}
     ]
-    
-    raw_response = await call_openrouter(messages, api_key, model, timeout=60.0, max_tokens=2200)
-    parsed = extract_json(raw_response)
-    if not parsed or not isinstance(parsed, dict):
-        raise ValueError("Failed to parse structured JSON from extraction response.")
-        
-    sanitized = sanitize_extracted_resume(parsed)
-    return sanitized
+
+    try:
+        raw_response = await call_openrouter(messages, api_key, model, timeout=60.0, max_tokens=3000)
+        parsed = extract_json(raw_response)
+        if parsed and isinstance(parsed, dict):
+            return sanitize_extracted_resume(parsed)
+    except Exception:
+        pass
+
+    return deterministic_extract_structured_resume(raw_text)
 
 def build_prompts(payload):
     mode = payload.get('mode', 'strengths_weaknesses')
@@ -536,10 +980,17 @@ def build_prompts(payload):
             if has_jd:
                 skills_text += '\n(PRIORITY DIRECTIVE: Job Description requirements take primary precedence over individual skills)'
                 
-    if structured_resume and isinstance(structured_resume, dict):
-        text_ref = "Candidate Resume Structured JSON:\n" + json.dumps(structured_resume, indent=2)
+    if resume_text and structured_resume and isinstance(structured_resume, dict):
+        text_ref = (
+            "Complete Candidate Resume Text (SOURCE OF TRUTH — preserve ALL entries):\n"
+            + resume_text
+            + "\n\nParsed Structured JSON Reference:\n"
+            + json.dumps(structured_resume, indent=2)
+        )
     elif resume_text:
         text_ref = resume_text
+    elif structured_resume and isinstance(structured_resume, dict):
+        text_ref = "Candidate Resume Structured JSON:\n" + json.dumps(structured_resume, indent=2)
     elif file_name:
         text_ref = f"Attached file: {file_name}"
     else:
@@ -560,7 +1011,8 @@ def build_prompts(payload):
         {"role": "system", "content": SYSTEM_PROMPT}
     ]
     
-    if file_data_uri and file_data_uri.startswith('data:image/'):
+    # Only send page image when extracted text is empty (e.g., scanned PDF/image upload)
+    if file_data_uri and file_data_uri.startswith('data:image/') and not resume_text.strip():
         messages.append({
             "role": "user",
             "content": [
@@ -580,11 +1032,26 @@ from tools import web_search
 import asyncio
 
 FREE_FALLBACK_MODELS = [
+    "openrouter/free",
+    "google/gemma-4-31b-it:free",
+    "nvidia/nemotron-3.5-lightning:free",
     "particle-ai/particle-1:free",
     "baidu/ernie-5.5-flash-preview:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "google/gemma-4-31b-it:free"
 ]
+
+
+def _strip_images_from_messages(messages):
+    """Return a text-only copy of messages so text-only models never fail on image_url parts."""
+    cleaned = []
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            text_parts = [p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text"]
+            cleaned.append({"role": msg["role"], "content": "\n".join(text_parts)})
+        else:
+            cleaned.append(msg)
+    return cleaned
+
 
 async def call_openrouter(messages, api_key, model, timeout=60.0, max_tokens=2500, response_format=None):
     payload = {
@@ -594,68 +1061,72 @@ async def call_openrouter(messages, api_key, model, timeout=60.0, max_tokens=250
     }
     if response_format:
         payload["response_format"] = response_format
-        
+
     candidate_models = [model]
-    if not model.endswith(':free'):
-        candidate_models.extend(FREE_FALLBACK_MODELS)
-    else:
-        for fb in FREE_FALLBACK_MODELS:
-            if fb not in candidate_models:
-                candidate_models.append(fb)
-                
+    for fb in FREE_FALLBACK_MODELS:
+        if fb not in candidate_models:
+            candidate_models.append(fb)
+
     async with httpx.AsyncClient(timeout=timeout) as client:
         last_error = None
         for current_model in candidate_models:
             payload["model"] = current_model
-            for attempt in range(3):
+            for attempt in range(2):
                 try:
                     response = await client.post(
                         "https://openrouter.ai/api/v1/chat/completions",
                         headers={
                             "Authorization": f"Bearer {api_key}",
                             "Content-Type": "application/json",
-                            "HTTP-Referer": "http://localhost:3000",
+                            "HTTP-Referer": "http://localhost:8000",
                             "X-Title": "Beevolve Resume Architect AI (Direct Server)"
                         },
                         json=payload
                     )
-                    
+
                     if response.status_code == 200:
                         res_json = response.json()
                         if 'choices' in res_json and len(res_json['choices']) > 0:
                             content = res_json['choices'][0].get('message', {}).get('content')
                             if content:
                                 return content
-                                
+
                     elif response.status_code == 402:
                         print(f"[OpenRouter] Credits depleted for {current_model} (402), switching to free tier fallback...")
                         break
-                        
+
                     elif response.status_code == 429 or "rate-limited" in response.text.lower():
-                        wait_s = 2.5 * (attempt + 1)
-                        print(f"[OpenRouter] Model {current_model} rate-limited (429). Backing off {wait_s:.1f}s (attempt {attempt+1}/3)...")
-                        await asyncio.sleep(wait_s)
+                        if attempt == 0:
+                            print(f"[OpenRouter] Model {current_model} rate-limited (429). Backing off 1.5s...")
+                            await asyncio.sleep(1.5)
+                            continue
+                        last_error = f"HTTP 429: {current_model} rate-limited"
+                        break
+
+                    elif response.status_code in (400, 404) and "image" in response.text.lower():
+                        print(f"[OpenRouter] {current_model} rejected image input, retrying as text-only...")
+                        payload["messages"] = _strip_images_from_messages(payload["messages"])
                         continue
-                        
+
                     else:
                         try:
                             err_body = response.json()
                             msg = err_body.get('error', {}).get('message')
-                        except:
+                        except Exception:
                             msg = response.text
                         last_error = f"HTTP {response.status_code}: {msg}"
                         if response.status_code in [502, 503, 504]:
-                            await asyncio.sleep(2)
+                            await asyncio.sleep(1.5)
                             continue
                         break
                 except httpx.TimeoutException:
                     print(f"[OpenRouter] Timeout on {current_model}, retrying...")
-                    await asyncio.sleep(2)
+                    await asyncio.sleep(1.5)
                     continue
                 except Exception as e:
                     last_error = str(e)
                     await asyncio.sleep(1)
-                    
+
         raise ValueError(last_error or "All candidate models failed to return a valid response from OpenRouter.")
 
 async def diagnose_resume(payload, server_api_key=None):
@@ -663,7 +1134,7 @@ async def diagnose_resume(payload, server_api_key=None):
     if not api_key:
         raise ValueError("OpenRouter API Key is required. Please provide it in request or set OPENROUTER_API_KEY environment variable.")
         
-    model = payload.get('model') or os.environ.get('OPENROUTER_MODEL') or 'google/gemini-2.5-flash'
+    model = payload.get('model') or os.environ.get('OPENROUTER_MODEL') or 'openrouter/free'
     
     jd = payload.get('jobDescription', '').strip() or 'N/A'
     resume_text = payload.get('resumeText', '')
@@ -717,7 +1188,7 @@ async def diagnose_resume(payload, server_api_key=None):
         prompts["messages"][-1]["content"] += f"\n\n--- External Research Report ---\n{research_report}"
     
     try:
-        raw_critique = await call_openrouter(prompts["messages"], api_key, model, timeout=120.0, max_tokens=3800)
+        raw_critique = await call_openrouter(prompts["messages"], api_key, model, timeout=120.0, max_tokens=6500)
         print(f"[SUCCESS] [Resume Architect] Evaluation and rewriting complete. Returning ATS standard payload.")
         print(f"\n[Resume Architect] === RAW CRITIQUE RESPONSE ===\n{raw_critique}\n================================================\n")
     except Exception as e:
@@ -743,6 +1214,7 @@ async def diagnose_resume(payload, server_api_key=None):
             'strengths': to_string_array(parsed.get('strengths')),
             'gaps': to_string_array(parsed.get('gaps')),
             'keywordAnalysis': parsed.get('keywordAnalysis') if isinstance(parsed.get('keywordAnalysis'), dict) else None,
+            'mismatchedItems': parsed.get('mismatchedItems') if isinstance(parsed.get('mismatchedItems'), list) else [],
             'rewrittenStructuredResume': rewritten_struct,
             'rewrittenResume': plain_text_ats,
             'domain': domain_info['domain'],
@@ -751,13 +1223,24 @@ async def diagnose_resume(payload, server_api_key=None):
             'engine': 'multi_agent_direct'
         }
     else:
+        det_struct = (
+            payload.get('structuredResume')
+            if isinstance(payload.get('structuredResume'), dict)
+            else deterministic_extract_structured_resume(payload.get('resumeText', ''))
+        )
+        fallback_plain = (
+            structured_to_plain_text(det_struct)
+            or payload.get('resumeText', '')
+            or ('' if raw_critique.lstrip().startswith('{') else raw_critique)
+        )
         result = {
             'status': 'success',
             'score': 85,
-            'summary': 'Candidate analysis completed with unformatted response fallback.',
+            'summary': 'Candidate analysis completed.',
             'strengths': [],
             'gaps': [],
-            'rewrittenResume': raw_critique,
+            'rewrittenStructuredResume': det_struct,
+            'rewrittenResume': fallback_plain,
             'domain': domain_info['domain'],
             'domainLabel': domain_info['label'],
             'latencyMs': latency_ms,

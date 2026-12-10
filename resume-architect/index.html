@@ -152,12 +152,11 @@
       width: 100%;
       max-width: 816px;
       min-height: 1056px;
-      height: 1056px;
-      max-height: 1056px;
+      height: auto;
       background: #ffffff;
       color: #0f172a;
       padding: 44px 54px;
-      overflow: hidden !important;
+      overflow: visible !important;
       position: relative;
       transition: all 0.2s ease;
       box-shadow: 0 4px 25px -4px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
@@ -173,10 +172,10 @@
     }
 
     .ats-compact-one-page-sheet {
-      padding: 22px 28px !important;
-      max-height: 1056px;
-      height: 1056px;
-      overflow: hidden !important;
+      padding: 30px 42px !important;
+      min-height: 1056px;
+      height: auto;
+      overflow: visible !important;
     }
 
     .ats-page-content {
@@ -404,8 +403,8 @@
   <header
     class="h-14 shrink-0 border-b border-zinc-800 bg-surface-950 flex items-center justify-between px-4 sm:px-6 z-20">
     <div class="flex items-center gap-3">
-      <div class="w-7 h-7 bg-brand-500 rounded flex items-center justify-center font-bold text-black text-sm shadow cursor-pointer transition hover:scale-105" onclick="switchAppView('choice')" title="Go to Mode Select">
-        B
+      <div class="w-8 h-8 rounded-lg flex items-center justify-center bg-white/95 p-0.5 shadow cursor-pointer transition hover:scale-105 overflow-hidden" onclick="switchAppView('choice')" title="Go to Mode Select">
+        <img src="/services/resume-architect/logo.png" alt="Beevolve" class="w-full h-full object-contain" />
       </div>
       <div>
         <span class="font-semibold text-sm tracking-wide text-zinc-100 cursor-pointer hover:text-brand-400 transition" onclick="switchAppView('choice')" title="Go to Mode Select">Beevolve Resume Architect</span>
@@ -443,8 +442,8 @@
         <!-- Limits Display -->
         <div class="flex items-center gap-3">
           <span id="headerPlanBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">Loading...</span>
-          <div class="flex flex-col">
-             <span class="text-[9px] text-zinc-500 font-mono">Downloads Today: <span id="headerDownloads" class="text-zinc-200 font-bold">- / -</span></span>
+          <div class="flex flex-col" title="1 AI credit is used per AI audit or resume extraction. Exports are unlimited.">
+             <span class="text-[9px] text-zinc-500 font-mono">AI Credits: <span id="headerAiCredits" class="text-emerald-400 font-bold">- / 25</span></span>
           </div>
         </div>
       </div>
@@ -892,10 +891,16 @@
                 <p class="text-[11px] text-zinc-400">Reverse-chronological employment history with quantifiable achievements.</p>
               </div>
             </div>
-            <button type="button" onclick="addExperienceEntry()"
-              class="text-xs px-3 py-1.5 rounded-lg bg-brand-500/10 hover:bg-brand-500/20 text-brand-400 border border-brand-500/30 transition flex items-center gap-1.5 font-semibold">
-              <span>+ Add Experience</span>
-            </button>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="sortFormSectionLatestFirst('experience')"
+                class="text-xs px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition flex items-center gap-1.5 font-medium" title="Arrange latest experience on top and oldest below">
+                <span>↓↑ Sort Latest First</span>
+              </button>
+              <button type="button" onclick="addExperienceEntry()"
+                class="text-xs px-3 py-1.5 rounded-lg bg-brand-500/10 hover:bg-brand-500/20 text-brand-400 border border-brand-500/30 transition flex items-center gap-1.5 font-semibold">
+                <span>+ Add Experience</span>
+              </button>
+            </div>
           </div>
 
           <div id="formExperienceList" class="space-y-4">
@@ -915,10 +920,16 @@
                 <p class="text-[11px] text-zinc-400">Degrees, universities, honors, GPA, and academic coursework.</p>
               </div>
             </div>
-            <button type="button" onclick="addEducationEntry()"
-              class="text-xs px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition flex items-center gap-1.5 font-semibold">
-              <span>+ Add Education</span>
-            </button>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="sortFormSectionLatestFirst('education')"
+                class="text-xs px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition flex items-center gap-1.5 font-medium" title="Arrange latest education on top and oldest below">
+                <span>↓↑ Sort Latest First</span>
+              </button>
+              <button type="button" onclick="addEducationEntry()"
+                class="text-xs px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition flex items-center gap-1.5 font-semibold">
+                <span>+ Add Education</span>
+              </button>
+            </div>
           </div>
 
           <div id="formEducationList" class="space-y-4">
@@ -1059,6 +1070,16 @@
                 </span>
                 <span>Patents</span>
               </button>
+              <button type="button" onclick="addCustomSection('Appreciation')"
+                class="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-amber-500/50 text-zinc-300 hover:text-white text-xs transition flex items-center gap-2 group">
+                <span class="w-5 h-5 rounded bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 shrink-0">★</span>
+                <span>Appreciation</span>
+              </button>
+              <button type="button" onclick="addCustomSection('Endorsements')"
+                class="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-indigo-500/50 text-zinc-300 hover:text-white text-xs transition flex items-center gap-2 group">
+                <span class="w-5 h-5 rounded bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">✓</span>
+                <span>Endorsements</span>
+              </button>
             </div>
 
             <!-- Custom Name Input -->
@@ -1133,19 +1154,14 @@
   <!-- MAIN APP LAYOUT (Two-Column Fixed height - Enhance Mode) -->
   <main id="viewApp" class="hidden flex-1 flex overflow-hidden relative">
 
-    <!-- Floating Re-open Left Panel Pill (shown when left panel is shrunk) -->
-    <button type="button" id="btnExpandLeftPanel" title="Open Inputs & Controls Panel"
-      class="hidden fixed left-3 top-20 z-40 px-2.5 py-2 rounded-lg bg-zinc-900/95 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 shadow-xl flex items-center gap-1.5 text-[11px] font-semibold backdrop-blur-md transition">
-      <svg class="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5l7 7-7 7M5 5l7 7-7 7"/></svg>
-      <span>Inputs</span>
-    </button>
-
-    <!-- Floating Re-open Right Panel Pill (shown when right panel is shrunk) -->
-    <button type="button" id="btnExpandRightPanel" title="Open Templates & Export Panel"
-      class="hidden fixed right-3 top-20 z-40 px-2.5 py-2 rounded-lg bg-zinc-900/95 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 shadow-xl flex items-center gap-1.5 text-[11px] font-semibold backdrop-blur-md transition">
-      <svg class="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"/></svg>
-      <span>Templates &amp; Export</span>
-    </button>
+    <!-- Docked Left Collapsed Rail (zero-overlap edge strip when left panel is shrunk) -->
+    <div id="leftCollapsedRail" class="hidden w-10 shrink-0 border-r border-zinc-800 bg-zinc-950 flex flex-col items-center py-3 gap-4 z-10">
+      <button type="button" id="btnExpandLeftPanel" title="Open Inputs &amp; Controls Panel"
+        class="p-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-brand-400 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5l7 7-7 7M5 5l7 7-7 7"/></svg>
+      </button>
+      <span class="text-[10px] font-bold uppercase tracking-widest text-zinc-400 select-none" style="writing-mode: vertical-rl; transform: rotate(180deg);">Inputs &amp; JD</span>
+    </div>
 
     <!-- LEFT SIDEBAR: Controls & Inputs (Collapsible) -->
     <aside id="leftSidebarPanel" class="w-[380px] shrink-0 border-r border-zinc-800 bg-surface-950 flex flex-col h-full z-10 transition-all duration-200 overflow-hidden">
@@ -1216,8 +1232,10 @@
               </label>
               <select id="openrouterModel"
                 class="w-full bg-zinc-950 border border-zinc-700/80 hover:border-brand-500/50 rounded-lg px-2.5 py-2 text-xs text-zinc-200 focus:outline-none focus:border-brand-500 transition cursor-pointer">
-                <optgroup label="Google (Default & Recommended)">
-                  <option value="google/gemini-2.5-flash" selected>Google: Gemini 2.5 Flash (Primary Default)</option>
+                <optgroup label="Recommended (Auto-Routed)">
+                  <option value="openrouter/free" selected>OpenRouter: Auto Free Router (Recommended)</option>
+                </optgroup>
+                <optgroup label="Google">
                   <option value="google/gemini-2.5-flash-lite">Google: Gemini 2.5 Flash Lite</option>
                   <option value="google/gemma-4-31b-it:free">Google: Gemma 4 31B (Free Tier • 262k Context)</option>
                 </optgroup>
@@ -1502,6 +1520,18 @@
            </div>
         </div>
 
+        <!-- Mismatched / Less-Relevant Content Review Panel (User Decides: Keep | Reword | Remove) -->
+        <div id="mismatchedReviewPanel" class="hidden shrink-0 border-b border-amber-500/30 bg-amber-500/5 px-4 py-3 max-h-48 overflow-y-auto custom-scrollbar">
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+              <h3 class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Mismatched Content Review — Choose What to Do</h3>
+            </div>
+            <button type="button" onclick="el('mismatchedReviewPanel').classList.add('hidden')" class="text-[10px] text-zinc-400 hover:text-zinc-200">Dismiss All</button>
+          </div>
+          <div id="mismatchedItemsList" class="space-y-2"></div>
+        </div>
+
         <!-- Unified Center Workspace with Segmented Toggle (Paper Preview | New Resume | Original Resume) -->
         <div class="flex-1 flex flex-col min-h-0 bg-zinc-950 relative z-10">
 
@@ -1636,24 +1666,6 @@
               </div>
               <p class="text-[11px] text-zinc-400 mt-1">High-density single page layout with 0.5in margins to fit rich experience.</p>
             </div>
-
-            <!-- Template 5: Photo Modern -->
-            <div data-template="photo_modern" class="template-card cursor-pointer p-3 rounded-lg border border-zinc-800 bg-zinc-900/60 hover:border-zinc-700 transition">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-zinc-200">Photo Modern</span>
-                <span class="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-mono">Creative</span>
-              </div>
-              <p class="text-[11px] text-zinc-400 mt-1">Modern design featuring a professional profile photo for client-facing roles.</p>
-            </div>
-
-            <!-- Template 6: Photo Professional -->
-            <div data-template="photo_professional" class="template-card cursor-pointer p-3 rounded-lg border border-zinc-800 bg-zinc-900/60 hover:border-zinc-700 transition">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-zinc-200">Photo Professional</span>
-                <span class="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">Global</span>
-              </div>
-              <p class="text-[11px] text-zinc-400 mt-1">Clean corporate structure with a left-aligned photo for global ATS formats.</p>
-            </div>
           </div>
         </div>
 
@@ -1701,26 +1713,6 @@
           </div>
         </div>
 
-        <!-- Profile Photo Studio Quick Widget -->
-        <div id="exportModalPhotoCard" class="space-y-2 pt-3 border-t border-zinc-800">
-          <div class="flex items-center justify-between">
-            <label class="text-xs font-semibold text-zinc-300 uppercase tracking-wider block">Profile Photo Studio</label>
-            <span id="exportPhotoBadge" class="text-[10px] text-zinc-500 font-mono">Optional</span>
-          </div>
-          <div class="flex items-center gap-3 p-2.5 rounded-lg bg-zinc-900/60 border border-zinc-800">
-            <div id="exportModalPhotoThumb" class="w-10 h-10 rounded-full border border-zinc-700 bg-zinc-900 overflow-hidden flex items-center justify-center shrink-0">
-              <svg class="w-5 h-5 text-zinc-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
-            </div>
-            <div class="flex-1 min-w-0">
-              <div class="text-[11px] font-semibold text-zinc-200 truncate" id="exportPhotoStatusText">No photo uploaded</div>
-              <div class="text-[10px] text-zinc-500">For Photo Modern &amp; Professional</div>
-            </div>
-            <button type="button" onclick="window.openPhotoCropper('circle')" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-brand-400 text-[11px] font-medium transition shrink-0">
-              Crop / Edit
-            </button>
-          </div>
-        </div>
-
         <!-- Extraction / Download Buttons (Right Panel Direct Export) -->
         <div class="space-y-2 pt-3 border-t border-zinc-800">
           <label class="text-xs font-semibold text-zinc-300 uppercase tracking-wider block">Export Resume</label>
@@ -1757,6 +1749,15 @@
         </div>
       </div>
     </aside>
+
+    <!-- Docked Right Collapsed Rail (zero-overlap edge strip when right panel is shrunk) -->
+    <div id="rightCollapsedRail" class="hidden w-10 shrink-0 border-l border-zinc-800 bg-zinc-950 flex flex-col items-center py-3 gap-4 z-10">
+      <button type="button" id="btnExpandRightPanel" title="Open Templates &amp; Export Panel"
+        class="p-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-brand-400 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"/></svg>
+      </button>
+      <span class="text-[10px] font-bold uppercase tracking-widest text-zinc-400 select-none" style="writing-mode: vertical-rl;">Templates &amp; Export</span>
+    </div>
   </main>
 
   <!-- Dedicated Print Container (Used exclusively by window.print to guarantee zero cross-origin frame errors) -->
@@ -2330,9 +2331,33 @@ DOMAIN & INDUSTRY ADAPTATION DIRECTIVE:
     let currentUser = null;
     let currentUserLimits = null;
 
+    // Authenticated fetch with automatic 401 -> /api/auth/refresh -> retry
+    let _beevolveRefreshPromise = null;
+    async function beevolveFetch(url, options = {}, _retried = false) {
+      const res = await fetch(url, {
+        credentials: 'include',
+        ...options
+      });
+      if (res.status === 401 && !_retried) {
+        if (!_beevolveRefreshPromise) {
+          _beevolveRefreshPromise = fetch('/api/auth/refresh', {
+            method: 'POST',
+            credentials: 'include'
+          }).then(r => r.ok).catch(() => false).finally(() => {
+            _beevolveRefreshPromise = null;
+          });
+        }
+        const refreshed = await _beevolveRefreshPromise;
+        if (refreshed) {
+          return beevolveFetch(url, options, true);
+        }
+      }
+      return res;
+    }
+
     async function fetchUsers() {
       try {
-        const res = await fetch('/api/users', { credentials: 'include' });
+        const res = await beevolveFetch('/api/users');
         if (res.status === 401 || res.status === 403) {
           alert('Unauthorized or subscription inactive. Please log in and launch from your Beevolve dashboard.');
           return;
@@ -2362,7 +2387,7 @@ DOMAIN & INDUSTRY ADAPTATION DIRECTIVE:
       if (!currentUser) return;
       
       try {
-        const res = await fetch('/api/user/' + currentUser + '/limits', { credentials: 'include' });
+        const res = await beevolveFetch('/api/user/' + currentUser + '/limits');
         const data = await res.json();
         currentUserLimits = data;
         
@@ -2373,7 +2398,14 @@ DOMAIN & INDUSTRY ADAPTATION DIRECTIVE:
             el('headerPlanBadge').className = 'text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700';
         }
         
-        el('headerDownloads').textContent = data.limits.daily_download_limit === -1 ? `${data.usage.daily_downloads} / ∞` : `${data.usage.daily_downloads} / ${data.limits.daily_download_limit}`;
+        const aiLimit = data.limits?.daily_ai_credit_limit ?? data.limits?.ai_audit_limit ?? 25;
+        const aiRemaining = data.usage?.daily_ai_credits_remaining ?? (aiLimit === -1 ? -1 : Math.max(0, aiLimit - (data.usage?.daily_ai_credits_used ?? 0)));
+        if (el('headerAiCredits')) {
+          el('headerAiCredits').textContent = aiLimit === -1 ? '∞' : `${aiRemaining} / ${aiLimit}`;
+          el('headerAiCredits').className = aiRemaining === 0
+            ? 'text-red-400 font-bold'
+            : (aiRemaining <= 5 && aiLimit !== -1 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold');
+        }
       } catch (e) {
         console.error('Failed to fetch user limits:', e);
       }
@@ -3604,8 +3636,16 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
         `<li class="flex items-start gap-1.5"><span class="text-rose-400 font-bold">&bull;</span> <span>${escapeHtml(g)}</span></li>`
       ).join('');
 
+      if (data.rewrittenStructuredResume && typeof data.rewrittenStructuredResume === 'object') {
+        window.activeStructuredResume = data.rewrittenStructuredResume;
+      }
+
+      const safeRewritten = (data.rewrittenResume && !String(data.rewrittenResume).trim().startsWith('{'))
+        ? data.rewrittenResume
+        : (origText || '');
+
       el('originalTextViewer').textContent = origText || "No original text provided.";
-      el('resumeCanvasEditor').innerHTML = generateDiff(origText, data.rewrittenResume);
+      el('resumeCanvasEditor').innerHTML = generateDiff(origText, safeRewritten);
 
       if (el('strengthsGapsRibbon')) el('strengthsGapsRibbon').classList.remove('hidden');
 
@@ -3615,9 +3655,113 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       };
 
       updateKeywordEvaluation();
+      renderMismatchedReview(data.mismatchedItems || []);
       if (typeof switchCanvasTab === 'function') switchCanvasTab('preview');
       if (typeof renderTemplatePreview === 'function') renderTemplatePreview();
     }
+
+    function renderMismatchedReview(items) {
+      const panel = el('mismatchedReviewPanel');
+      const list = el('mismatchedItemsList');
+      if (!panel || !list) return;
+      if (!Array.isArray(items) || items.length === 0) {
+        panel.classList.add('hidden');
+        list.innerHTML = '';
+        return;
+      }
+      panel.classList.remove('hidden');
+      list.innerHTML = items.map((item, idx) => {
+        const sec = escapeHtml(item.section || 'Resume');
+        const title = escapeHtml(item.itemTitle || 'Untitled Item');
+        const reason = escapeHtml(item.reason || 'May be less relevant to the target role.');
+        const hasReword = Array.isArray(item.suggestedBullets) && item.suggestedBullets.length > 0;
+        return `
+          <div id="mismatchCard_${idx}" class="p-2.5 rounded-lg bg-zinc-900/90 border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono uppercase">${sec}</span>
+                <span class="text-xs font-semibold text-zinc-100 truncate">${title}</span>
+              </div>
+              <p class="text-[11px] text-zinc-400 mt-0.5">${reason}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="handleMismatchAction(${idx}, 'keep')"
+                class="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10px] font-semibold border border-zinc-700 transition">
+                Keep As-Is
+              </button>
+              ${hasReword ? `
+              <button type="button" onclick="handleMismatchAction(${idx}, 'reword')"
+                class="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[10px] font-semibold border border-amber-500/30 transition">
+                Reword for Role
+              </button>` : ''}
+              <button type="button" onclick="handleMismatchAction(${idx}, 'remove')"
+                class="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-[10px] font-semibold border border-rose-500/30 transition">
+                Remove
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      window._currentMismatchedItems = items;
+    }
+
+    function handleMismatchAction(idx, action) {
+      const items = window._currentMismatchedItems || [];
+      const item = items[idx];
+      const card = el(`mismatchCard_${idx}`);
+      if (!item) return;
+
+      if (action === 'keep') {
+        if (card) card.remove();
+        showToast(`Kept "${item.itemTitle}" in your resume.`);
+      } else if (window.activeStructuredResume) {
+        const s = window.activeStructuredResume;
+        const target = String(item.itemTitle || '').toLowerCase();
+        const sec = String(item.section || '').toLowerCase();
+
+        const matchFn = (obj) => {
+          const cand = [obj.company, obj.role, obj.title, obj.institution, obj.school, obj.degree, obj.category]
+            .filter(Boolean).join(' ').toLowerCase();
+          return target && (cand.includes(target) || target.includes(cand));
+        };
+
+        if (action === 'reword' && Array.isArray(item.suggestedBullets) && item.suggestedBullets.length > 0) {
+          let updated = false;
+          for (const key of ['workExperience', 'projects']) {
+            if (Array.isArray(s[key])) {
+              s[key].forEach(entry => {
+                if (matchFn(entry)) {
+                  entry.bullets = item.suggestedBullets;
+                  updated = true;
+                }
+              });
+            }
+          }
+          if (updated) {
+            showToast(`Reworded "${item.itemTitle}" for your target role.`);
+          } else {
+            showToast(`Could not auto-match "${item.itemTitle}" — edit directly in New Resume tab.`);
+          }
+        } else if (action === 'remove') {
+          const keys = sec.includes('proj') ? ['projects'] : sec.includes('edu') ? ['education'] : sec.includes('skill') ? ['skills'] : ['workExperience', 'projects', 'education', 'skills'];
+          keys.forEach(k => {
+            if (Array.isArray(s[k])) {
+              s[k] = s[k].filter(entry => !matchFn(entry));
+            }
+          });
+          showToast(`Removed "${item.itemTitle}" from your resume.`);
+        }
+
+        if (typeof renderTemplatePreview === 'function') renderTemplatePreview();
+        if (card) card.remove();
+      }
+
+      const list = el('mismatchedItemsList');
+      if (list && list.children.length === 0 && el('mismatchedReviewPanel')) {
+        el('mismatchedReviewPanel').classList.add('hidden');
+      }
+    }
+    window.handleMismatchAction = handleMismatchAction;
 
     // Toggle Diff
     let showDiff = true;
@@ -3660,31 +3804,31 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
     // ==========================================
     function toggleLeftPanel(open) {
       const panel = el('leftSidebarPanel');
-      const expandBtn = el('btnExpandLeftPanel');
+      const rail = el('leftCollapsedRail');
       if (!panel) return;
       if (open) {
         panel.classList.remove('w-0', 'border-r-0');
         panel.classList.add('w-[380px]', 'border-r');
-        if (expandBtn) expandBtn.classList.add('hidden');
+        if (rail) rail.classList.add('hidden');
       } else {
         panel.classList.remove('w-[380px]', 'border-r');
         panel.classList.add('w-0', 'border-r-0');
-        if (expandBtn) expandBtn.classList.remove('hidden');
+        if (rail) rail.classList.remove('hidden');
       }
     }
 
     function toggleRightPanel(open) {
       const panel = el('rightStudioPanel');
-      const expandBtn = el('btnExpandRightPanel');
+      const rail = el('rightCollapsedRail');
       if (!panel) return;
       if (open) {
         panel.classList.remove('w-0', 'border-l-0');
         panel.classList.add('w-[340px]', 'border-l');
-        if (expandBtn) expandBtn.classList.add('hidden');
+        if (rail) rail.classList.add('hidden');
       } else {
         panel.classList.remove('w-[340px]', 'border-l');
         panel.classList.add('w-0', 'border-l-0');
-        if (expandBtn) expandBtn.classList.remove('hidden');
+        if (rail) rail.classList.remove('hidden');
       }
     }
 
@@ -3796,10 +3940,16 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
         s = s.replace(/(?<=[.!?]|\))\s+-\s+/g, '\n- ');
       }
 
+      // Split inline section headers like "Key Technical Projects - Recon Audit..." into header + content line
+      s = s.replace(
+        /(?:^|\n)[ \t]*(?:#{1,4}[ \t]*)?(?:\*\*)?(Professional\s+Summary|Executive\s+Summary|Career\s+Summary|Career\s+Profile|Professional\s+Profile|Professional\s+Experience|Work\s+Experience|Technical\s+Arsenal|Technical\s+Skills|Core\s+Competencies|Key\s+Technical\s+Projects|Technical\s+Projects|Key\s+Projects(?:\s*&\s*Initiatives)?|Academic\s+Projects|Selected\s+Projects|Featured\s+Projects|Projects|Education|Certifications|Licenses\s*&\s*Certifications)(?:\*\*)?[ \t]*[:\-–—|][ \t]*(?=[A-Za-z0-9])/gi,
+        '\n\n$1\n'
+      );
+
       // Normalize horizontal dividers
       s = s.replace(/\s*(?:---|___|\*\*\*|===)\s*/g, '\n\n');
       // Break section headers preceded by pipe or hashes
-      s = s.replace(/\s*\|\s*(?=#{1,4}\s*|\b(?:Education|Technical Skills|Core Competencies|Clinical Competencies|Areas of Expertise|Experience|Professional Experience|Technical Projects|Key Projects|Key Projects & Initiatives|Projects|Certifications)\b)/gi, '\n\n');
+      s = s.replace(/\s*\|\s*(?=#{1,4}\s*|\b(?:Education|Technical Arsenal|Technical Skills|Core Competencies|Clinical Competencies|Areas of Expertise|Experience|Professional Experience|Key Technical Projects|Technical Projects|Key Projects|Key Projects & Initiatives|Projects|Certifications)\b)/gi, '\n\n');
 
       return s.trim();
     }
@@ -3811,11 +3961,11 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       },
       {
         type: 'EXPERIENCE',
-        regex: /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Professional\s+Experience|Work\s+Experience|Work\s+History|Employment\s+History|Employment|Career\s+History|Professional\s+Background|Relevant\s+Experience|Job\s+Experience|Career\s+Experience|Experience|Positions\s+Held|Internships|Clinical\s+Experience|Leadership\s*(?:&|and)\s*Professional\s+Experience|Leadership\s+Experience|Professional\s+Career)(?:\s*[:\-\|])?(?:\s*\*\*)?(?:\s*\|\s*)?(?=\s*(?:\n|$))/gi
+        regex: /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Professional\s+Experience|Work\s+Experience|Work\s+&\s+Leadership\s+Experience|Work\s+History|Employment\s+History|Employment|Career\s+History|Professional\s+Background|Relevant\s+Experience|Job\s+Experience|Career\s+Experience|Experience|Positions\s+Held|Internships|Clinical\s+Experience|Leadership\s*(?:&|and)\s*Professional\s+Experience|Leadership\s+Experience|Professional\s+Career)(?:\s*[:\-\|])?(?:\s*\*\*)?(?:\s*\|\s*)?(?=\s*(?:\n|$))/gi
       },
       {
         type: 'SKILLS',
-        regex: /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Technical\s+Skills|Core\s+Competencies|Clinical\s+Competencies|Clinical\s+Skills|Areas\s+of\s+Expertise|Professional\s+Skills|Technical\s+Proficiencies|Proficiencies|Tools\s*(?:&|and)\s*Technologies|Technologies|Tech\s+Stack|Toolset|Hard\s+Skills|Soft\s+Skills|Key\s+Skills|Skills\s*(?:&|and)\s*Competencies|Skills\s*(?:&|and)\s*Abilities|Skills\s*(?:&|and)\s*Expertise|Key\s+Qualifications|Core\s+Skills|Technical\s*(?:&|and)\s*Professional\s+Skills|Skills)(?:\s*[:\-\|])?(?:\s*\*\*)?(?:\s*\|\s*)?(?=\s*(?:\n|$))/gi
+        regex: /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Technical\s+Arsenal|Technical\s+Skills|Core\s+Competencies|Clinical\s+Competencies|Clinical\s+Skills|Areas\s+of\s+Expertise|Professional\s+Skills|Technical\s+Proficiencies|Proficiencies|Tools\s*(?:&|and)\s*Technologies|Technologies|Tech\s+Stack|Toolset|Hard\s+Skills|Soft\s+Skills|Key\s+Skills|Skills\s*(?:&|and)\s*Competencies|Skills\s*(?:&|and)\s*Abilities|Skills\s*(?:&|and)\s*Expertise|Key\s+Qualifications|Core\s+Skills|Technical\s*(?:&|and)\s*Professional\s+Skills|Skills)(?:\s*[:\-\|])?(?:\s*\*\*)?(?:\s*\|\s*)?(?=\s*(?:\n|$))/gi
       },
       {
         type: 'EDUCATION',
@@ -3823,7 +3973,7 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       },
       {
         type: 'PROJECTS',
-        regex: /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Key\s+Projects\s*(?:&|and)\s*Initiatives|Key\s+Hospitality\s+Initiatives|Notable\s+Clinical\s+Initiatives|Key\s+Organizational\s+Initiatives|Key\s+Projects|Notable\s+Projects|Technical\s+Projects|Technical\s+Initiatives\s*&\s*Projects|Academic\s+Projects|Personal\s+Projects|Selected\s+Projects|Featured\s+Projects|Portfolio|Key\s+Initiatives|Projects|Initiatives)(?:\s*[:\-\|])?(?:\s*\*\*)?(?:\s*\|\s*)?(?=\s*(?:\n|$))/gi
+        regex: /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Key\s+Technical\s+Projects|Featured\s+Technical\s+Projects|Key\s+Projects\s*(?:&|and)\s*Initiatives|Key\s+Hospitality\s+Initiatives|Notable\s+Clinical\s+Initiatives|Key\s+Organizational\s+Initiatives|Key\s+Projects|Notable\s+Projects|Technical\s+Projects|Technical\s+Initiatives\s*&\s*Projects|Academic\s+Projects|Personal\s+Projects|Selected\s+Projects|Featured\s+Projects|Portfolio|Key\s+Initiatives|Projects|Initiatives)(?:\s*[:\-\|])?(?:\s*\*\*)?(?:\s*\|\s*)?(?=\s*(?:\n|$))/gi
       },
       {
         type: 'CERTIFICATIONS',
@@ -3934,6 +4084,16 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
 
       const isBulletLine = (l) => /^[-*+]\s+/.test(l) || /^[0-9]+\.\s+/.test(l);
       const cleanBullet = (l) => cleanMarkdown(l.replace(/^[-*+]\s+/, '').replace(/^[0-9]+\.\s+/, '').trim());
+      const looksLikeNewHeader = (line, prevBullet) => {
+        if (dateRegex.test(line) || singleDateRegex.test(line)) return true;
+        if (line.includes('|') && line.length <= 100 && !/[.,;]$/.test(line)) return true;
+        // If previous bullet clearly didn't finish a sentence, this line is a wrapped continuation
+        if (prevBullet && !/[.!?)]$/.test(prevBullet.trim())) return false;
+        // Starts with lowercase or trailing punctuation => wrapped continuation
+        if (/^[a-z]/.test(line) || /[.,;]$/.test(line)) return false;
+        // Short title-like line after a completed bullet
+        return line.length <= 85 && !/^(?:And|Or|To|With|For|In|Of|The|Using|Through|Ensuring|Remaining|Testing)\b/.test(line);
+      };
 
       function commitEntry() {
         if (currentHeaderLines.length === 0 && currentBullets.length === 0) return;
@@ -4005,7 +4165,10 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
         const line = lines[i];
         if (isBulletLine(line)) {
           const b = cleanBullet(line);
-          if (b.length > 4) currentBullets.push(b);
+          if (b.length > 2) currentBullets.push(b);
+        } else if (currentBullets.length > 0 && !looksLikeNewHeader(line, currentBullets[currentBullets.length - 1])) {
+          // Rejoin wrapped PDF continuation line onto the previous bullet
+          currentBullets[currentBullets.length - 1] = (currentBullets[currentBullets.length - 1] + ' ' + cleanMarkdown(line)).replace(/\s+/g, ' ').trim();
         } else {
           if (currentBullets.length > 0) {
             commitEntry();
@@ -4180,12 +4343,18 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
     function parseProjectsContent(rawText) {
       if (!rawText) return [];
       const entries = [];
-      const lines = rawText.split('\n').map(l => l.trim()).filter(Boolean);
+      const cleaned = rawText.replace(/[•●○■▪▫–—➢✓]/g, '- ');
+      const lines = cleaned.split('\n').map(l => l.trim()).filter(Boolean);
       let currentTitle = "";
       let currentBullets = [];
 
       const isBulletLine = (l) => /^[-*+]\s+/.test(l) || /^[0-9]+\.\s+/.test(l);
       const cleanBullet = (l) => cleanMarkdown(l.replace(/^[-*+]\s+/, '').replace(/^[0-9]+\.\s+/, '').trim());
+      const looksLikeProjectTitle = (line, prevBullet) => {
+        if (prevBullet && !/[.!?)]$/.test(prevBullet.trim())) return false;
+        if (/^[a-z]/.test(line) || /[.,;]$/.test(line)) return false;
+        return line.length <= 120 && !/^(?:And|Or|To|With|For|In|Of|The|Using|Through|Ensuring|Remaining|Testing)\b/.test(line);
+      };
 
       function commitProject() {
         if (!currentTitle && currentBullets.length === 0) return;
@@ -4200,9 +4369,11 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       lines.forEach(line => {
         if (isBulletLine(line)) {
           currentBullets.push(cleanBullet(line));
+        } else if (currentBullets.length > 0 && !looksLikeProjectTitle(line, currentBullets[currentBullets.length - 1])) {
+          currentBullets[currentBullets.length - 1] = (currentBullets[currentBullets.length - 1] + ' ' + cleanMarkdown(line)).replace(/\s+/g, ' ').trim();
         } else {
           if (currentBullets.length > 0) commitProject();
-          currentTitle = cleanMarkdown(line);
+          currentTitle = currentTitle ? (currentTitle + ' ' + cleanMarkdown(line)).trim() : cleanMarkdown(line);
         }
       });
       commitProject();
@@ -4456,14 +4627,17 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
         if (el('loadingText')) el('loadingText').textContent = "Running AI Named Entity Disambiguation...";
         if (el('loadingOverlay')) el('loadingOverlay').classList.remove('hidden');
         const model = el('openrouterModel') ? el('openrouterModel').value : "";
-        const res = await fetch('/api/extract-resume', {
+        const res = await beevolveFetch('/api/extract-resume', {
           method: 'POST',
-          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ rawText, fileName, model })
         });
         if (res.ok) {
           const resp = await res.json();
+          if (resp.ai_credits && el('headerAiCredits')) {
+            const c = resp.ai_credits;
+            el('headerAiCredits').textContent = c.limit === -1 ? '∞' : `${c.remaining} / ${c.limit}`;
+          }
           if (resp.status === 'success' && resp.data) {
             window.activeStructuredResume = resp.data;
             showToast(`Structured schema extracted: ${resp.data.workExperience ? resp.data.workExperience.length : 0} roles isolated.`);
@@ -4471,6 +4645,10 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
               renderTemplatePreview();
             }
           }
+          fetchUserLimits();
+        } else if (res.status === 429) {
+          const errResp = await res.json().catch(() => ({}));
+          showToast(errResp.detail || 'Daily AI credit limit reached. Exports remain unlimited.', 'error');
         }
       } catch (e) {
         console.warn("Structured extraction notice:", e);
@@ -4492,7 +4670,8 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       if (window.activeStructuredResume) {
         parsed = getTemplateDataFromStructured(window.activeStructuredResume);
       } else {
-        const textToUse = currentCanvasText || extractedResumeText || (el('pasteTextArea') ? el('pasteTextArea').value.trim() : "") || "Candidate Name\nCandidate Contact Info\n\nPROFESSIONAL SUMMARY\nExperienced software engineer.";
+        const safeCanvas = (currentCanvasText && !currentCanvasText.trim().startsWith('{')) ? currentCanvasText : "";
+        const textToUse = safeCanvas || extractedResumeText || (el('pasteTextArea') ? el('pasteTextArea').value.trim() : "") || "Candidate Name\nCandidate Contact Info\n\nPROFESSIONAL SUMMARY\nExperienced software engineer.";
         parsed = parseResumeStructure(textToUse);
       }
       const html = generateTemplateHtml(parsed, activeTemplate, activeFontFamily, activeFontSize);
@@ -4619,20 +4798,31 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
           return;
         }
 
-        // If only slightly overflowing (<= 18% spillover, meaning 2-4 lines would spill onto page 2):
-        // Automatically apply mild compaction so page 2 isn't awkwardly empty
-        if (totalHeight <= MAX_PAGE_CONTENT_HEIGHT * 1.18 && resumeRoot) {
+        // If overflowing up to 38%, try smart 1-page compaction (Stage 1 then Stage 2) so 1-page resumes stay 1 page
+        if (totalHeight <= MAX_PAGE_CONTENT_HEIGHT * 1.38 && resumeRoot) {
+          staging.style.padding = '26px 40px';
           resumeRoot.classList.add('ats-fit-1page');
-          const testH = resumeRoot.offsetHeight;
-          if (testH <= MAX_PAGE_CONTENT_HEIGHT) {
+          if (resumeRoot.offsetHeight <= (1056 - 52 - 32)) {
             const finalHtml = resumeRoot.outerHTML;
             staging.remove();
-            const sheet = createPageSheet(1, 1, finalHtml, padClass, true);
+            const sheet = createPageSheet(1, 1, finalHtml, 'ats-page-sheet-fit-1page', true);
             paperContainer.appendChild(sheet);
             updatePageCountBadge(1, "1 Page • Optimized Single Page");
             return;
           }
+          staging.style.padding = '18px 34px';
           resumeRoot.classList.remove('ats-fit-1page');
+          resumeRoot.classList.add('ats-fit-1page-dense');
+          if (resumeRoot.offsetHeight <= (1056 - 36 - 24)) {
+            const finalHtml = resumeRoot.outerHTML;
+            staging.remove();
+            const sheet = createPageSheet(1, 1, finalHtml, 'ats-page-sheet-fit-dense', true);
+            paperContainer.appendChild(sheet);
+            updatePageCountBadge(1, "1 Page • Compact Single Page");
+            return;
+          }
+          staging.style.padding = `${padTop}px ${padSide}px`;
+          resumeRoot.classList.remove('ats-fit-1page-dense');
         }
       }
 
@@ -5104,45 +5294,45 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       `;
     }
 
-    // 4. Compact 1-Page ATS: STRICT 1-PAGE RESTRUCTURING ONLY
+    // 4. Compact 1-Page ATS: Balanced 1-Page Layout (Readable & Well-Spaced)
     function generateCompactOnePageHtml(data, fontFamily) {
       const { name, contact, summary, education, skills, experience, projects, certifications } = data;
       const customSections = data.customSections || data.additional || [];
 
       return `
-        <div class="ats-resume ats-compact-one-page" style="font-family: ${fontFamily}; font-size: 8.2pt; line-height: 1.16; color: #0f172a; max-width: 100%; box-sizing: border-box;">
+        <div class="ats-resume ats-compact-one-page" style="font-family: ${fontFamily}; font-size: 9.4pt; line-height: 1.28; color: #0f172a; max-width: 100%; box-sizing: border-box;">
           <!-- Header -->
-          <div style="border-bottom: 1.5px solid #0f172a; padding-bottom: 2px; margin-bottom: 4px; text-align: center;">
-            <h1 style="font-size: 14pt; font-weight: 800; text-transform: uppercase; margin: 0; letter-spacing: 0.02em; line-height: 1.1;">${escapeHtml(name)}</h1>
-            <p style="font-size: 7.8pt; color: #334155; margin: 2px 0 0 0; line-height: 1.12;">${escapeHtml(contact)}</p>
+          <div style="border-bottom: 1.5px solid #0f172a; padding-bottom: 5px; margin-bottom: 8px; text-align: center;">
+            <h1 style="font-size: 16.5pt; font-weight: 800; text-transform: uppercase; margin: 0; letter-spacing: 0.02em; line-height: 1.15;">${escapeHtml(name)}</h1>
+            <p style="font-size: 9pt; color: #334155; margin: 3px 0 0 0; line-height: 1.25;">${escapeHtml(contact)}</p>
           </div>
 
           ${summary && summary.length > 20 ? `
-          <div style="margin-bottom: 3px;">
-            <div style="font-size: 8.2pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 1px; margin-bottom: 2px; color: #0f172a; letter-spacing: 0.03em;">Professional Summary</div>
-            <p style="margin: 0; font-size: 7.8pt; text-align: justify; color: #334155;">${escapeHtml(summary)}</p>
+          <div style="margin-bottom: 8px;">
+            <div style="font-size: 9.8pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 4px; color: #0f172a; letter-spacing: 0.03em;">Professional Summary</div>
+            <p style="margin: 0; font-size: 9.2pt; text-align: justify; color: #334155;">${escapeHtml(summary)}</p>
           </div>` : ''}
 
           ${education && education.length ? `
-          <div style="margin-bottom: 3px;">
-            <div style="font-size: 8.2pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 1px; margin-bottom: 2px; color: #0f172a; letter-spacing: 0.03em;">Education</div>
+          <div style="margin-bottom: 8px;">
+            <div style="font-size: 9.8pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 4px; color: #0f172a; letter-spacing: 0.03em;">Education</div>
             ${education.map(edu => `
-              <div style="display: flex; justify-content: space-between; align-items: baseline; font-size: 7.8pt; margin-bottom: 1px;">
+              <div style="display: flex; justify-content: space-between; align-items: baseline; font-size: 9.2pt; margin-bottom: 3px;">
                 <div>
-                  <strong style="color: #0f172a;">${escapeHtml(edu.school)}</strong>, <span style="color: #475569;">${escapeHtml(edu.location)}</span> &mdash;
+                  <strong style="color: #0f172a;">${escapeHtml(edu.school)}</strong>${edu.location ? `, <span style="color: #475569;">${escapeHtml(edu.location)}</span>` : ''} &mdash;
                   <span>${escapeHtml(edu.degree)}</span>${edu.details ? ` <strong style="color: #0f172a;">(${escapeHtml(edu.details)})</strong>` : ''}
                 </div>
-                <span style="font-weight: 600; color: #475569; font-size: 7.5pt; white-space: nowrap; margin-left: 8px;">${escapeHtml(edu.dates)}</span>
+                <span style="font-weight: 600; color: #475569; font-size: 8.8pt; white-space: nowrap; margin-left: 8px;">${escapeHtml(edu.dates)}</span>
               </div>
             `).join('')}
           </div>` : ''}
 
           ${skills && skills.length ? `
-          <div style="margin-bottom: 3px;">
-            <div style="font-size: 8.2pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 1px; margin-bottom: 2px; color: #0f172a; letter-spacing: 0.03em;">${escapeHtml(data.skillsTitle || 'Core Competencies')}</div>
-            <div style="font-size: 7.8pt; line-height: 1.16;">
+          <div style="margin-bottom: 8px;">
+            <div style="font-size: 9.8pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 4px; color: #0f172a; letter-spacing: 0.03em;">${escapeHtml(data.skillsTitle || 'Core Competencies')}</div>
+            <div style="font-size: 9.2pt; line-height: 1.28;">
               ${skills.map(s => `
-                <div style="margin-bottom: 1px;">
+                <div style="margin-bottom: 2px;">
                   <strong style="color: #0f172a;">${escapeHtml(s.category)}:</strong>
                   <span style="color: #334155;"> ${escapeHtml(s.items)}</span>
                 </div>
@@ -5151,57 +5341,57 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
           </div>` : ''}
 
           ${experience && experience.length ? `
-          <div style="margin-bottom: 3px;">
-            <div style="font-size: 8.2pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 1px; margin-bottom: 2px; color: #0f172a; letter-spacing: 0.03em;">Professional Experience</div>
+          <div style="margin-bottom: 8px;">
+            <div style="font-size: 9.8pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 4px; color: #0f172a; letter-spacing: 0.03em;">Professional Experience</div>
             ${experience.map(job => `
-              <div style="margin-bottom: 2.5px;">
-                <div style="display: flex; justify-content: space-between; align-items: baseline; font-size: 7.8pt;">
-                  <span><strong style="color: #0f172a;">${escapeHtml(job.company)}</strong> &bull; <span style="font-weight: 600; color: #334155;">${escapeHtml(job.role)}</span>${job.location ? ` <span style="color: #475569; font-size: 7.5pt;">(${escapeHtml(job.location)})</span>` : ''}</span>
-                  <span style="font-size: 7.5pt; font-weight: 600; color: #475569; white-space: nowrap;">${escapeHtml(job.dates)}</span>
+              <div style="margin-bottom: 6px;">
+                <div style="display: flex; justify-content: space-between; align-items: baseline; font-size: 9.3pt;">
+                  <span><strong style="color: #0f172a;">${escapeHtml(job.company)}</strong> &bull; <span style="font-weight: 600; color: #334155;">${escapeHtml(job.role)}</span>${job.location ? ` <span style="color: #475569; font-size: 8.8pt;">(${escapeHtml(job.location)})</span>` : ''}</span>
+                  <span style="font-size: 8.8pt; font-weight: 600; color: #475569; white-space: nowrap;">${escapeHtml(job.dates)}</span>
                 </div>
-                <ul style="margin: 1px 0 0 0; padding-left: 14px; font-size: 7.8pt; list-style-type: disc; line-height: 1.15;">
-                  ${job.bullets.map(b => `<li style="margin-bottom: 0.5px; color: #1e293b;">${escapeHtml(b)}</li>`).join('')}
+                <ul style="margin: 2px 0 0 0; padding-left: 16px; font-size: 9.1pt; list-style-type: disc; line-height: 1.26;">
+                  ${job.bullets.map(b => `<li style="margin-bottom: 2px; color: #1e293b;">${escapeHtml(b)}</li>`).join('')}
                 </ul>
               </div>
             `).join('')}
           </div>` : ''}
 
           ${projects && projects.length ? `
-          <div style="margin-bottom: 3px;">
-            <div style="font-size: 8.2pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 1px; margin-bottom: 2px; color: #0f172a; letter-spacing: 0.03em;">${escapeHtml(data.projectsTitle || 'Key Projects & Initiatives')}</div>
+          <div style="margin-bottom: 8px;">
+            <div style="font-size: 9.8pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 4px; color: #0f172a; letter-spacing: 0.03em;">${escapeHtml(data.projectsTitle || 'Key Projects & Initiatives')}</div>
             ${projects.map(proj => `
-              <div style="margin-bottom: 2.5px;">
-                <div style="font-weight: 700; color: #0f172a; font-size: 7.8pt; margin-bottom: 1px;">
+              <div style="margin-bottom: 6px;">
+                <div style="font-weight: 700; color: #0f172a; font-size: 9.3pt; margin-bottom: 2px;">
                   ${escapeHtml(proj.title)}
                 </div>
-                <ul style="margin: 1px 0 0 0; padding-left: 14px; font-size: 7.8pt; list-style-type: disc; line-height: 1.15;">
-                  ${proj.bullets.map(b => `<li style="margin-bottom: 0.5px; color: #1e293b;">${escapeHtml(b)}</li>`).join('')}
+                <ul style="margin: 2px 0 0 0; padding-left: 16px; font-size: 9.1pt; list-style-type: disc; line-height: 1.26;">
+                  ${proj.bullets.map(b => `<li style="margin-bottom: 2px; color: #1e293b;">${escapeHtml(b)}</li>`).join('')}
                 </ul>
               </div>
             `).join('')}
           </div>` : ''}
 
           ${certifications && certifications.length ? `
-          <div style="margin-bottom: 2px;">
-            <div style="font-size: 8.2pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 1px; margin-bottom: 2px; color: #0f172a; letter-spacing: 0.03em;">Certifications & Simulations</div>
-            <ul style="margin: 1px 0 0 0; padding-left: 14px; font-size: 7.8pt; list-style-type: disc; line-height: 1.15;">
-              ${certifications.map(c => `<li style="margin-bottom: 0.5px; color: #1e293b;">${escapeHtml(c)}</li>`).join('')}
+          <div style="margin-bottom: 6px;">
+            <div style="font-size: 9.8pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 4px; color: #0f172a; letter-spacing: 0.03em;">Certifications &amp; Simulations</div>
+            <ul style="margin: 2px 0 0 0; padding-left: 16px; font-size: 9.1pt; list-style-type: disc; line-height: 1.26;">
+              ${certifications.map(c => `<li style="margin-bottom: 2px; color: #1e293b;">${escapeHtml(c)}</li>`).join('')}
             </ul>
           </div>` : ''}
 
           ${customSections && customSections.length ? customSections.map(sec => `
-          <div style="margin-bottom: 2px; page-break-inside: avoid;">
-            <div style="font-size: 8.2pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 1px; margin-bottom: 2px; color: #0f172a; letter-spacing: 0.03em;">${escapeHtml(sec.title)}</div>
+          <div style="margin-bottom: 6px; page-break-inside: avoid;">
+            <div style="font-size: 9.8pt; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 4px; color: #0f172a; letter-spacing: 0.03em;">${escapeHtml(sec.title)}</div>
             ${sec.entries.map(ent => `
-              <div style="margin-bottom: 2px;">
+              <div style="margin-bottom: 4px;">
                 <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                  <span style="font-weight: 700; color: #0f172a; font-size: 8pt;">${escapeHtml(ent.title)}${ent.link ? ` &bull; <a href="${escapeHtml(ent.link.startsWith('http') ? ent.link : 'https://' + ent.link)}" target="_blank" style="color: #2563eb; text-decoration: underline; font-size: 7.5pt;">${escapeHtml(ent.link)}</a>` : ''}</span>
-                  <span style="font-size: 7.5pt; color: #64748b;">${escapeHtml(ent.dates || '')}</span>
+                  <span style="font-weight: 700; color: #0f172a; font-size: 9.2pt;">${escapeHtml(ent.title)}${ent.link ? ` &bull; <a href="${escapeHtml(ent.link.startsWith('http') ? ent.link : 'https://' + ent.link)}" target="_blank" style="color: #2563eb; text-decoration: underline; font-size: 8.6pt;">${escapeHtml(ent.link)}</a>` : ''}</span>
+                  <span style="font-size: 8.8pt; color: #64748b;">${escapeHtml(ent.dates || '')}</span>
                 </div>
-                ${ent.subtitle ? `<div style="font-size: 7.5pt; color: #475569; font-style: italic;">${escapeHtml(ent.subtitle)}</div>` : ''}
+                ${ent.subtitle ? `<div style="font-size: 8.8pt; color: #475569; font-style: italic;">${escapeHtml(ent.subtitle)}</div>` : ''}
                 ${ent.bullets && ent.bullets.length ? `
-                  <ul style="margin: 1px 0 0 0; padding-left: 14px; font-size: 7.8pt; list-style-type: disc; line-height: 1.15;">
-                    ${ent.bullets.map(b => `<li style="margin-bottom: 0.5px; color: #1e293b;">${escapeHtml(b)}</li>`).join('')}
+                  <ul style="margin: 2px 0 0 0; padding-left: 16px; font-size: 9.1pt; list-style-type: disc; line-height: 1.26;">
+                    ${ent.bullets.map(b => `<li style="margin-bottom: 2px; color: #1e293b;">${escapeHtml(b)}</li>`).join('')}
                   </ul>` : ''}
               </div>
             `).join('')}
@@ -5430,9 +5620,8 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
 
       try {
         const activeTemplate = document.querySelector('.template-card[class*="border-brand-500"]')?.getAttribute('data-template') || 'classic_harvard';
-        const res = await fetch('/api/export/pdf', {
+        const res = await beevolveFetch('/api/export/pdf', {
           method: 'POST',
-          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             template_name: activeTemplate,
@@ -5680,22 +5869,16 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       `;
     }
 
-    // 2. Export as Word Document (.docx / .doc)
+    // 2. Export as Word Document (.docx / .doc) - Unlimited exports
     el('btnModalExportWord').onclick = async () => {
-      if (!currentUser) return alert("Please select a Test User from the top navigation to test DB limits.");
       try {
           const activeTemplate = document.querySelector('.template-card[class*="border-brand-500"]')?.getAttribute('data-template') || 'classic_harvard';
-          const res = await fetch('/api/download/log', {
+          await beevolveFetch('/api/download/log', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ user_id: currentUser, export_format: 'docx', template_name: activeTemplate })
-          });
-          const data = await res.json();
-          if (data.error) return alert("Subscription DB Enforcer: " + data.error);
-          handleUserChange();
-      } catch(err) {
-          return alert("DB Check failed");
-      }
+              body: JSON.stringify({ export_format: 'docx', template_name: activeTemplate })
+          }).catch(() => {});
+      } catch(err) {}
 
       const activeTemplate = document.querySelector('.template-card[class*="border-brand-500"]')?.getAttribute('data-template') || 'classic_harvard';
       const marginDensity = document.getElementById('selectMarginDensity')?.value || 'standard';
@@ -5727,22 +5910,16 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       showToast("Word Document exported successfully!");
     };
 
-    // 3. Export as Plain Text (.txt / 100% Universal ASCII ATS format)
+    // 3. Export as Plain Text (.txt / 100% Universal ASCII ATS format) - Unlimited exports
     el('btnModalExportTxt').onclick = async () => {
-      if (!currentUser) return alert("Please select a Test User from the top navigation to test DB limits.");
       try {
           const activeTemplate = document.querySelector('.template-card[class*="border-brand-500"]')?.getAttribute('data-template') || 'classic_harvard';
-          const res = await fetch('/api/download/log', {
+          await beevolveFetch('/api/download/log', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ user_id: currentUser, export_format: 'txt', template_name: activeTemplate })
-          });
-          const data = await res.json();
-          if (data.error) return alert("Subscription DB Enforcer: " + data.error);
-          handleUserChange();
-      } catch(err) {
-          return alert("DB Check failed");
-      }
+              body: JSON.stringify({ export_format: 'txt', template_name: activeTemplate })
+          }).catch(() => {});
+      } catch(err) {}
 
       const textToExport = getActiveResumeText();
       const plainAts = formatAtsPlainText(textToExport);
@@ -5758,22 +5935,16 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       showToast("Plain Text ATS file exported!");
     };
 
-    // 4. Export as Markdown (.md)
+    // 4. Export as Markdown (.md) - Unlimited exports
     el('btnModalExportMd').onclick = async () => {
-      if (!currentUser) return alert("Please select a Test User from the top navigation to test DB limits.");
       try {
           const activeTemplate = document.querySelector('.template-card[class*="border-brand-500"]')?.getAttribute('data-template') || 'classic_harvard';
-          const res = await fetch('/api/download/log', {
+          await beevolveFetch('/api/download/log', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ user_id: currentUser, export_format: 'md', template_name: activeTemplate })
-          });
-          const data = await res.json();
-          if (data.error) return alert("Subscription DB Enforcer: " + data.error);
-          handleUserChange();
-      } catch(err) {
-          return alert("DB Check failed");
-      }
+              body: JSON.stringify({ export_format: 'md', template_name: activeTemplate })
+          }).catch(() => {});
+      } catch(err) {}
 
       const textToExport = getActiveResumeText();
       const parsed = parseResumeStructure(textToExport);
@@ -6007,7 +6178,7 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
             fileDataUri: activeFileBase64
           };
 
-          const res = await fetch("/api/diagnose", {
+          const res = await beevolveFetch("/api/diagnose", {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json'
@@ -6017,13 +6188,19 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
 
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
-            throw new Error(errData.raw || `Server returned HTTP ${res.status}`);
+            throw new Error(errData.detail || errData.raw || `Server returned HTTP ${res.status}`);
           }
 
           const data = await res.json();
           if (data.status === 'error') {
             throw new Error(data.raw || 'Diagnosis failed on server.');
           }
+
+          if (data.ai_credits && el('headerAiCredits')) {
+            const c = data.ai_credits;
+            el('headerAiCredits').textContent = c.limit === -1 ? '∞' : `${c.remaining} / ${c.limit}`;
+          }
+          fetchUserLimits();
 
           if (data.rewrittenStructuredResume) {
             window.activeStructuredResume = data.rewrittenStructuredResume;
@@ -6381,6 +6558,34 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       });
     }
     window.renderExperienceList = renderExperienceList;
+
+    function _parseResumeSortScore(item) {
+      if (!item) return 0;
+      if (item.isCurrent) return 999912;
+      const months = {jan:1,january:1,feb:2,february:2,mar:3,march:3,apr:4,april:4,may:5,jun:6,june:6,jul:7,july:7,aug:8,august:8,sep:9,sept:9,september:9,oct:10,october:10,nov:11,november:11,dec:12,december:12};
+      const raw = String(item.endDate || item.dates || item.startDate || '').trim();
+      if (/\b(present|current|now|ongoing)\b/i.test(raw)) return 999912;
+      const parts = raw.split(/\s*(?:–|—|-|\bto\b)\s*/i);
+      const target = parts[parts.length - 1] || raw;
+      const my = target.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s*[,']?\s*(\d{4})\b/i);
+      if (my) return parseInt(my[2], 10) * 100 + (months[my[1].toLowerCase()] || 6);
+      const yr = target.match(/\b(19\d{2}|20\d{2})\b/);
+      if (yr) return parseInt(yr[1], 10) * 100 + (/\b(pursuing|expected)\b/i.test(target) ? 12 : 6);
+      return 0;
+    }
+
+    function sortFormSectionLatestFirst(sectionType) {
+      if (sectionType === 'experience' && Array.isArray(resumeFormData.experience)) {
+        resumeFormData.experience.sort((a, b) => _parseResumeSortScore(b) - _parseResumeSortScore(a));
+        renderExperienceList();
+        showToast('Work Experience sorted: latest on top.');
+      } else if (sectionType === 'education' && Array.isArray(resumeFormData.education)) {
+        resumeFormData.education.sort((a, b) => _parseResumeSortScore(b) - _parseResumeSortScore(a));
+        renderEducationList();
+        showToast('Education sorted: latest on top.');
+      }
+    }
+    window.sortFormSectionLatestFirst = sortFormSectionLatestFirst;
 
     function addExperienceEntry() {
       resumeFormData.experience.push({

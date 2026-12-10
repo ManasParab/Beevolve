@@ -1,6 +1,6 @@
 """Recurring subscription creation, user subscription listing, and access check routes backed by PostgreSQL."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import uuid
 from uuid import UUID
@@ -343,6 +343,37 @@ def create_subscription(
     return _checkout_response(order_id, subscription)
 
 
+def _set_autopay_schedule(
+    conn: psycopg.Connection,
+    order_id: str,
+    subscription: dict,
+) -> None:
+    """Populate autopay_expires_at and fallback next_charge_at on active recurring subscriptions."""
+    explicit_end = epoch_to_dt(subscription.get("end_at") or subscription.get("expire_by"))
+    try:
+        total_cycles = max(1, int(subscription.get("total_count") or 12))
+    except (TypeError, ValueError):
+        total_cycles = 12
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE public.subscriptions s
+               SET autopay_expires_at = COALESCE(
+                       %s::timestamptz,
+                       s.autopay_expires_at,
+                       s.starts_at + (COALESCE(pl.duration_days, 30) * %s) * INTERVAL '1 day'
+                   ),
+                   next_charge_at = COALESCE(s.next_charge_at, s.expires_at)
+              FROM public.mst_plan pl
+             WHERE pl.id = s.plan_id
+               AND s.order_id = %s::uuid
+               AND s.auto_renew = TRUE
+            """,
+            (explicit_end, total_cycles, order_id),
+        )
+
+
 def _verify_payment_belongs_to_subscription(
     payment: dict,
     subscription_id: str,
@@ -475,8 +506,46 @@ def verify_subscription(
         raise HTTPException(status_code=400, detail="Payment currency mismatch.")
 
     if mandate_authorized:
-        # The signed checkout pair binds the authorization to the subscription.
-        # An authorization can have no charge invoice and must never grant access.
+        # In Razorpay Test Mode, eMandate checkout only creates a ₹0 authorized
+        # mandate and Razorpay does not auto-debit the first cycle. Once the
+        # Razorpay signature and subscription/payment linkage are verified, record
+        # the first cycle identically to a captured subscription charge.
+        if settings.razorpay_mode == "test":
+            charge_amount = int(order["amount"])
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT public.apply_subscription_charged(
+                      %s::uuid, %s::text, %s::text, %s::text, %s::integer,
+                      %s::timestamptz, %s::timestamptz, %s::timestamptz, %s::text
+                    )
+                    """,
+                    (
+                        order_uuid,
+                        data.razorpay_subscription_id,
+                        data.razorpay_payment_id,
+                        payment.get("order_id"),
+                        charge_amount,
+                        epoch_to_dt(payment.get("created_at")),
+                        epoch_to_dt(subscription.get("current_end")),
+                        epoch_to_dt(subscription.get("charge_at")),
+                        payment.get("method"),
+                    ),
+                )
+            _set_autopay_schedule(conn, order_uuid, subscription)
+            enqueue_invoice(
+                conn,
+                {**payment, "amount": charge_amount, "status": "captured"},
+                recurring=True,
+            )
+            conn.commit()
+            return {
+                "success": True,
+                "message": "eMandate authorized and subscription activated!",
+            }
+
+        # In Live Mode (or when linkage is not yet published), do not grant access
+        # until bank debit (subscription.charged) is confirmed.
         amount = f'{int(order["amount"]) / 100:.2f}'.rstrip("0").rstrip(".")
         price = f"₹{amount}" if order["currency"] == "INR" else f'{order["currency"]} {amount}'
         return {
@@ -524,6 +593,7 @@ def verify_subscription(
                     payment.get("method"),
                 ),
             )
+        _set_autopay_schedule(conn, order_uuid, subscription)
         enqueue_invoice(conn, payment, recurring=True)
         conn.commit()
         return {
@@ -567,7 +637,7 @@ def get_my_subscriptions(
             SELECT s.id, s.product_id, s.plan_id, s.order_id,
                    s.subscription_status, s.starts_at, s.expires_at,
                    s.auto_renew, s.provider_subscription_id,
-                   s.auth_status, s.next_charge_at, s.created_date,
+                   s.auth_status, s.next_charge_at, s.autopay_expires_at, s.created_date,
                    pl.plan_interval, pl.duration_days, pl.amount, pl.currency,
                    pr.slug AS product_slug, pr.name AS product_name,
                    pr.category AS product_category
@@ -583,6 +653,9 @@ def get_my_subscriptions(
 
     subscriptions = []
     for row in rows:
+        autopay_expires = row.get("autopay_expires_at")
+        if autopay_expires is None and row.get("auto_renew") and row.get("starts_at"):
+            autopay_expires = row["starts_at"] + timedelta(days=int(row.get("duration_days") or 30) * 12)
         subscriptions.append(
             {
                 "id": str(row["id"]),
@@ -598,6 +671,9 @@ def get_my_subscriptions(
                 "auth_status": row["auth_status"],
                 "next_charge_at": (
                     row["next_charge_at"].isoformat() if row["next_charge_at"] else None
+                ),
+                "autopay_expires_at": (
+                    autopay_expires.isoformat() if autopay_expires else None
                 ),
                 "created_date": (
                     row["created_date"].isoformat() if row["created_date"] else None

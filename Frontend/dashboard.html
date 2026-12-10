@@ -48,7 +48,7 @@
 <body>
   <main class="dashboard">
     <nav class="dashboard-nav">
-      <a class="brand" href="dashboard.html" aria-label="Beevolve home"><span class="brand-mark"><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M20 3 34 11v18l-14 8L6 29V11L20 3Z" stroke="currentColor" stroke-width="2"/><path d="m12 16 8 5 8-5M20 21v9" stroke="currentColor" stroke-width="2"/></svg></span><span class="brand-word">Beevolve</span></a>
+      <a class="brand" href="dashboard.html" aria-label="Beevolve home"><span class="brand-mark"><img src="assets/beevolve-logo.png" alt="Beevolve logo" style="width:100%;height:100%;object-fit:contain;display:block;border-radius:8px;"></span><span class="brand-word">Beevolve</span></a>
       <div class="dashboard-actions"><button id="mobile-menu" class="mobile-menu" type="button" aria-label="Open sidebar" aria-expanded="false">&#9776;</button><a class="explore-link" href="subscriptions.html"><span class="new-badge">NEW</span> Explore services <span aria-hidden="true">-&gt;</span></a></div>
     </nav>
     <div class="dashboard-layout">
@@ -278,6 +278,7 @@
               <div>Started: <strong>${escapeHtml(formatDate(item.starts_at || item.created_date))}</strong></div>
               <div>Expires: <strong>${escapeHtml(formatDate(item.expires_at))}</strong></div>
               <div>Auto-renew: <strong>${escapeHtml(autoRenew)}</strong></div>
+              ${item.auto_renew && item.autopay_expires_at ? `<div>Autopay expires: <strong>${escapeHtml(formatDate(item.autopay_expires_at))}</strong></div>` : ""}
               ${renewal ? `<div>Next charge: <strong>${escapeHtml(renewal)}</strong></div>` : ""}
               ${canLaunchResume ? `<div style="margin-top:10px;"><button type="button" class="profile-edit launch-service-btn" data-service="resume-architect" style="margin-top:0;width:auto;">Launch Resume Architect &rarr;</button></div>` : ""}
             </div>
@@ -285,21 +286,41 @@
       }).join("")}</div>`;
 
       document.querySelectorAll(".launch-service-btn").forEach(btn => {
+        btn.dataset.defaultLabel = btn.innerHTML;
         btn.addEventListener("click", async () => {
           const serviceSlug = btn.dataset.service;
           btn.disabled = true;
-          const originalText = btn.innerHTML;
-          btn.textContent = "Generating encrypted link…";
+          btn.innerHTML = '<span style="display:inline-flex;align-items:center;gap:8px;"><span style="width:12px;height:12px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;display:inline-block;animation:spin 0.7s linear infinite;"></span>Opening…</span>';
+          let overlay = document.getElementById("launch-loading-overlay");
+          if (!overlay) {
+            overlay = document.createElement("div");
+            overlay.id = "launch-loading-overlay";
+            overlay.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(16,13,10,0.88);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#f5ebd9;font-family:Inter,sans-serif;";
+            overlay.innerHTML = '<style>@keyframes spin{to{transform:rotate(360deg)}}</style><div style="width:34px;height:34px;border:3px solid rgba(232,163,61,0.25);border-top-color:#e8a33d;border-radius:50%;animation:spin 0.75s linear infinite;"></div><div style="font-size:14px;font-weight:600;letter-spacing:0.02em;">Opening Resume Architect…</div>';
+            document.body.appendChild(overlay);
+          } else {
+            overlay.style.display = "flex";
+          }
           try {
             const res = await api(`/api/services/${encodeURIComponent(serviceSlug)}/launch`, {
               method: "POST"
             });
             window.location.href = res.launch_url;
           } catch (err) {
+            overlay.style.display = "none";
             alert(err.message || "Unable to launch service.");
             btn.disabled = false;
-            btn.innerHTML = originalText;
+            btn.innerHTML = btn.dataset.defaultLabel || "Launch Resume Architect &rarr;";
           }
+        });
+      });
+
+      window.addEventListener("pageshow", () => {
+        const overlay = document.getElementById("launch-loading-overlay");
+        if (overlay) overlay.style.display = "none";
+        document.querySelectorAll(".launch-service-btn").forEach(btn => {
+          btn.disabled = false;
+          btn.innerHTML = btn.dataset.defaultLabel || "Launch Resume Architect &rarr;";
         });
       });
     }

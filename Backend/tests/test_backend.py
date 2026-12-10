@@ -693,6 +693,18 @@ class FakeCursor:
             self._one = {"registered": is_new}
             return
 
+        if "UPDATE public.subscriptions s SET autopay_expires_at" in q:
+            explicit_end, total_cycles, order_id = params
+            for s in self.store.subscriptions.values():
+                if s.get("order_id") == order_id and s.get("auto_renew"):
+                    pl = self.store.plans[s["plan_id"]]
+                    s["autopay_expires_at"] = explicit_end or s.get("autopay_expires_at") or (
+                        s["starts_at"] + timedelta(days=int(pl.get("duration_days") or 30) * int(total_cycles or 12))
+                    )
+                    if not s.get("next_charge_at"):
+                        s["next_charge_at"] = s.get("expires_at")
+            return
+
         if "UPDATE public.webhook_events SET processed_at" in q:
             event_id = params[1]
             if event_id in self.store.webhook_events:
