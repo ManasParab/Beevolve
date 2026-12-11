@@ -24,7 +24,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Merriweather:wght@400;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Merriweather:wght@400;700&display=swap"
     rel="stylesheet">
   <script>
     tailwind.config = {
@@ -33,23 +33,38 @@
         extend: {
           fontFamily: {
             sans: ['Inter', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace'],
+            display: ['Fraunces', 'Georgia', 'serif'],
+            mono: ['IBM Plex Mono', 'JetBrains Mono', 'monospace'],
             serif: ['Merriweather', 'Georgia', 'serif']
           },
           colors: {
             brand: {
-              50: '#fffbeb',
-              100: '#fef3c7',
-              400: '#fbbf24',
-              500: '#f59e0b',
-              600: '#d97706',
-              900: '#78350f',
-              950: '#451a03'
+              50: '#fff8ec',
+              100: '#fef0d4',
+              300: '#f4c177',
+              400: '#f4c177',
+              500: '#e8a33d',
+              600: '#c17f22',
+              900: '#5e3d10',
+              950: '#2d1c07'
             },
             surface: {
               50: '#fafafa',
-              900: '#18181b',
-              950: '#09090b',
+              900: '#121215',
+              950: '#09090b'
+            },
+            zinc: {
+              50: '#fafafa',
+              100: '#f4f4f5',
+              200: '#e4e4e7',
+              300: '#d4d4d8',
+              400: '#a1a1aa',
+              500: '#71717a',
+              600: '#52525b',
+              700: '#3f3f46',
+              800: '#27272a',
+              900: '#141417',
+              950: '#09090b'
             }
           }
         }
@@ -57,10 +72,28 @@
     }
   </script>
   <style>
+    :root {
+      --bee-bg: #09090b;
+      --bee-panel: #101013;
+      --bee-surface: #141417;
+      --bee-surface-2: #1c1c21;
+      --bee-border: #27272a;
+      --bee-amber: #e8a33d;
+      --bee-amber-light: #f4c177;
+      --bee-amber-deep: #c17f22;
+      --bee-text: #f4f4f5;
+      --bee-text-muted: #a1a1aa;
+    }
+
     body {
-      background-color: #09090b;
-      color: #e4e4e7;
+      background: radial-gradient(circle at 88% 0%, rgba(232, 163, 61, 0.06), transparent 32%), #09090b;
+      color: #f4f4f5;
       font-family: 'Inter', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .beevolve-serif {
+      font-family: 'Fraunces', Georgia, serif;
     }
 
     /* Minimalist Scrollbar */
@@ -84,7 +117,7 @@
 
     /* Clean utilitarian focus states */
     *:focus-visible {
-      outline: 1px solid #f59e0b;
+      outline: 1px solid #e8a33d;
       outline-offset: -1px;
     }
 
@@ -399,17 +432,24 @@
 
 <body class="h-screen w-screen overflow-hidden flex flex-col selection:bg-brand-500/30">
 
-  <!-- Application Header -->
+  <!-- Application Header (Unified Beevolve Shell) -->
   <header
     class="h-14 shrink-0 border-b border-zinc-800 bg-surface-950 flex items-center justify-between px-4 sm:px-6 z-20">
     <div class="flex items-center gap-3">
-      <div class="w-8 h-8 rounded-lg flex items-center justify-center bg-white/95 p-0.5 shadow cursor-pointer transition hover:scale-105 overflow-hidden" onclick="switchAppView('choice')" title="Go to Mode Select">
-        <img src="/services/resume-architect/logo.png" alt="Beevolve" class="w-full h-full object-contain" />
-      </div>
-      <div>
-        <span class="font-semibold text-sm tracking-wide text-zinc-100 cursor-pointer hover:text-brand-400 transition" onclick="switchAppView('choice')" title="Go to Mode Select">Beevolve Resume Architect</span>
-        <span class="hidden sm:inline-block ml-2 text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">Enterprise ATS Engine</span>
-      </div>
+      <a id="headerLogoDashboardLink" href="http://127.0.0.1:5500/Frontend/dashboard.html"
+        class="flex items-center gap-2 group cursor-pointer transition hover:opacity-90" title="Back to Beevolve Dashboard">
+        <img src="/services/resume-architect/logo.png" alt="Beevolve" class="w-7 h-7 object-contain" />
+        <span class="beevolve-serif font-semibold text-base tracking-wide text-zinc-100 group-hover:text-brand-400 transition">Beevolve</span>
+      </a>
+      <span class="text-zinc-700 text-sm hidden sm:inline">/</span>
+      <button type="button" onclick="switchAppView('choice')"
+        class="text-xs sm:text-sm font-medium text-zinc-300 hover:text-brand-400 transition flex items-center gap-2" title="Go to Resume Architect Home">
+        <span>Resume Architect</span>
+      </button>
+      <a id="headerDashboardPill" href="http://127.0.0.1:5500/Frontend/dashboard.html"
+        class="hidden lg:inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-brand-300 border border-zinc-800 hover:border-brand-500/40 transition">
+        <span>&larr; Dashboard</span>
+      </a>
     </div>
 
     <!-- Center Navigation Tabs for Modes -->
@@ -431,20 +471,28 @@
       </button>
     </div>
 
-    <div class="flex items-center gap-4">
-        <!-- Authenticated Beevolve User -->
-        <div class="flex items-center gap-2 border-r border-zinc-800 pr-4">
-          <label class="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider">Account:</label>
-          <select id="dummyUserSelect" class="bg-zinc-900 border border-zinc-700 text-xs text-zinc-200 rounded px-2 py-1 outline-none focus:border-brand-500">
-             <option value="">Loading...</option>
-          </select>
-        </div>
-        <!-- Limits Display -->
-        <div class="flex items-center gap-3">
-          <span id="headerPlanBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">Loading...</span>
+    <div class="flex items-center gap-3">
+        <!-- Hidden select preserved for internal compatibility -->
+        <select id="dummyUserSelect" class="hidden"><option value=""></option></select>
+        <!-- Unified Plan & AI Credits -->
+        <div class="flex items-center gap-2.5 border-r border-zinc-800 pr-3">
+          <a id="headerPlanLink" href="http://127.0.0.1:5500/Frontend/subscriptions.html" title="Manage your Beevolve subscription">
+            <span id="headerPlanBadge" class="text-[10px] px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700 hover:border-brand-500/40 transition">Loading...</span>
+          </a>
           <div class="flex flex-col" title="1 AI credit is used per AI audit or resume extraction. Exports are unlimited.">
-             <span class="text-[9px] text-zinc-500 font-mono">AI Credits: <span id="headerAiCredits" class="text-emerald-400 font-bold">- / 25</span></span>
+             <span class="text-[10px] text-zinc-400 font-mono">AI Credits: <span id="headerAiCredits" class="text-emerald-400 font-bold">- / 25</span></span>
           </div>
+        </div>
+        <!-- Unified Beevolve User Pill & Sign Out -->
+        <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800">
+            <span id="headerUserAvatar" class="w-5 h-5 rounded-full bg-brand-500/20 text-brand-400 border border-brand-500/40 text-[10px] font-bold flex items-center justify-center">B</span>
+            <span id="headerUserName" class="hidden sm:inline text-xs text-zinc-200 font-medium max-w-[140px] truncate">Loading...</span>
+          </div>
+          <button type="button" id="headerSignOutBtn" onclick="beevolveSignOut()"
+            class="text-[11px] px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-zinc-800 transition" title="Sign out of Beevolve">
+            Sign out
+          </button>
         </div>
       </div>
   </header>
@@ -460,16 +508,28 @@
   <!-- ======================================================== -->
   <!-- 1. MODE SELECTION / WELCOME CHOICE SCREEN               -->
   <!-- ======================================================== -->
-  <div id="viewModeChoice" class="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 bg-surface-950 overflow-y-auto">
+  <div id="viewModeChoice" class="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 bg-surface-950 bg-[radial-gradient(circle_at_85%_0%,rgba(232,163,61,0.10),transparent_34%)] overflow-y-auto">
     <div class="w-full max-w-4xl mx-auto space-y-8 my-auto py-8">
       
+      <!-- Unified Beevolve Workspace Navigation Bar on Choice Screen -->
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-zinc-800/70">
+        <a id="choiceDashboardLink" href="http://127.0.0.1:5500/Frontend/dashboard.html"
+          class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 hover:text-brand-300 border border-zinc-800 hover:border-brand-500/40 text-xs font-medium transition">
+          <span>&larr; Back to Beevolve Dashboard</span>
+        </a>
+        <a id="choiceManagePlanLink" href="http://127.0.0.1:5500/Frontend/subscriptions.html"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900/60 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-zinc-800 text-xs transition">
+          <span>Plans &amp; Billing &rarr;</span>
+        </a>
+      </div>
+
       <!-- Hero Header -->
       <div class="text-center space-y-3">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/30 text-brand-400 text-xs font-mono font-medium tracking-wide">
           <span class="w-2 h-2 rounded-full bg-brand-500 animate-pulse"></span>
           BEEVOLVE RESUME ARCHITECT 2.0
         </div>
-        <h1 class="text-2xl sm:text-4xl font-bold tracking-tight text-zinc-100">
+        <h1 class="beevolve-serif text-3xl sm:text-5xl font-semibold tracking-tight text-zinc-100">
           How would you like to build your resume?
         </h1>
         <p class="text-xs sm:text-sm text-zinc-400 max-w-xl mx-auto leading-relaxed">
@@ -1466,10 +1526,10 @@
 
               <!-- Keyword Assistant Dropdown Trigger -->
               <div class="relative">
-                 <button type="button" id="btnToggleKeywordPanel" class="flex items-center gap-2 px-3 py-1.5 bg-brand-500 hover:bg-brand-400 text-black text-xs font-bold rounded-lg shadow-sm transition">
-                    <svg id="keywordChevron" class="w-3.5 h-3.5 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
-                    ATS Keywords Assistant
-                    <span id="keywordSummaryBadge" class="ml-1.5 px-1.5 py-0.5 bg-black/20 rounded font-mono text-[10px]">0 / 0</span>
+                 <button type="button" id="btnToggleKeywordPanel" class="flex items-center gap-2 px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700 hover:border-brand-500/50 text-xs font-semibold rounded-lg shadow-sm transition">
+                    <svg id="keywordChevron" class="w-3.5 h-3.5 text-zinc-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+                    <span>ATS Keywords Assistant</span>
+                    <span id="keywordSummaryBadge" class="ml-1 px-1.5 py-0.5 bg-brand-500/15 text-brand-400 border border-brand-500/30 rounded font-mono text-[10px]">0 / 0</span>
                  </button>
 
                  <!-- Popover Dropdown Panel -->
@@ -2355,14 +2415,40 @@ DOMAIN & INDUSTRY ADAPTATION DIRECTIVE:
       return res;
     }
 
+    let beevolveFrontendUrl = 'http://127.0.0.1:5500/Frontend';
+
+    function applyFrontendLinks(baseUrl) {
+      if (!baseUrl) return;
+      beevolveFrontendUrl = baseUrl.replace(/\/+$/, '');
+      const dash = `${beevolveFrontendUrl}/dashboard.html`;
+      const subs = `${beevolveFrontendUrl}/subscriptions.html`;
+      ['headerLogoDashboardLink', 'headerDashboardPill', 'choiceDashboardLink'].forEach(id => {
+        if (el(id)) el(id).href = dash;
+      });
+      ['headerPlanLink', 'choiceManagePlanLink'].forEach(id => {
+        if (el(id)) el(id).href = subs;
+      });
+    }
+
+    async function beevolveSignOut() {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+      } catch (e) {}
+      window.location.href = `${beevolveFrontendUrl}/index.html`;
+    }
+    window.beevolveSignOut = beevolveSignOut;
+
     async function fetchUsers() {
       try {
         const res = await beevolveFetch('/api/users');
         if (res.status === 401 || res.status === 403) {
-          alert('Unauthorized or subscription inactive. Please log in and launch from your Beevolve dashboard.');
+          window.location.href = `${beevolveFrontendUrl}/dashboard.html`;
           return;
         }
         const data = await res.json();
+        if (data.frontend_url) {
+          applyFrontendLinks(data.frontend_url);
+        }
         const select = el('dummyUserSelect');
         select.innerHTML = '';
         data.users.forEach(u => {
@@ -2372,8 +2458,16 @@ DOMAIN & INDUSTRY ADAPTATION DIRECTIVE:
           select.appendChild(opt);
         });
         if (data.users.length > 0) {
-          select.value = data.users[0].id;
+          const u = data.users[0];
+          select.value = u.id;
           select.disabled = true;
+          if (el('headerUserName')) {
+            el('headerUserName').textContent = u.name || u.email;
+            el('headerUserName').title = u.email || u.name;
+          }
+          if (el('headerUserAvatar')) {
+            el('headerUserAvatar').textContent = String(u.name || u.email || 'B').trim().charAt(0).toUpperCase();
+          }
           await handleUserChange();
         }
       } catch (e) {
@@ -4645,7 +4739,7 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
               renderTemplatePreview();
             }
           }
-          fetchUserLimits();
+          handleUserChange();
         } else if (res.status === 429) {
           const errResp = await res.json().catch(() => ({}));
           showToast(errResp.detail || 'Daily AI credit limit reached. Exports remain unlimited.', 'error');
@@ -6200,7 +6294,7 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
             const c = data.ai_credits;
             el('headerAiCredits').textContent = c.limit === -1 ? '∞' : `${c.remaining} / ${c.limit}`;
           }
-          fetchUserLimits();
+          handleUserChange();
 
           if (data.rewrittenStructuredResume) {
             window.activeStructuredResume = data.rewrittenStructuredResume;

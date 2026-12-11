@@ -77,14 +77,16 @@ def get_authenticated_resume_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="An active Resume Architect subscription is required.",
         )
+    from config import settings
     return {
+        "frontend_url": settings.frontend_url.rstrip("/"),
         "users": [
             {
                 "id": user_id,
                 "name": user.get("full_name") or user["email"],
                 "email": user["email"],
             }
-        ]
+        ],
     }
 
 
