@@ -11,7 +11,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request, status
 import _pg_bootstrap  # noqa: F401
 import psycopg
-from psycopg.errors import NoDataFound
+import razorpay
+from starlette.concurrency import run_in_threadpool
 
 from config import settings
 from database import open_connection
@@ -33,40 +34,96 @@ def epoch_to_dt(value: int | str | None) -> datetime | None:
     return datetime.fromtimestamp(int(value), tz=timezone.utc)
 
 
+def _capture_client():
+    if (
+        settings.razorpay_mode not in {"test", "live"}
+        or not settings.razorpay_key_id.startswith(f"rzp_{settings.razorpay_mode}_")
+        or not settings.razorpay_key_secret
+    ):
+        raise RuntimeError("Razorpay capture verification is not configured")
+    return razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret))
+
+
+def _fetch_capture(payment, client=None):
+    if payment.get("status") != "captured" or type(payment.get("amount")) is not int or payment["amount"] <= 0:
+        raise RuntimeError("Capture event must contain a captured payment with a positive amount")
+    payment_id = payment.get("id")
+    if not isinstance(payment_id, str) or not re.fullmatch(r"pay_[A-Za-z0-9_]+", payment_id):
+        raise RuntimeError("Capture event is missing a valid payment ID")
+    actual = (client or _capture_client()).payment.fetch(payment_id, timeout=5)
+    if (
+        actual.get("status") != "captured"
+        or type(actual.get("amount")) is not int
+        or not actual.get("currency")
+        or any(actual.get(field) != payment.get(field) for field in ("id", "amount", "currency", "order_id"))
+    ):
+        raise RuntimeError("Razorpay capture did not match the event")
+    return actual
+
+
+def _verify_recurring_capture(client, payment, subscription_id, order_id):
+    provider_sub = client.subscription.fetch(subscription_id, timeout=5)
+    notes = provider_sub.get("notes")
+    if provider_sub.get("id") != subscription_id or not isinstance(notes, dict) or notes.get("order_id") != order_id:
+        raise RuntimeError("Razorpay subscription does not match the checkout")
+    if payment.get("subscription_id") not in (None, subscription_id):
+        raise RuntimeError("Razorpay payment belongs to a different subscription")
+    invoice_id = payment.get("invoice_id")
+    if invoice_id:
+        invoice = client.invoice.fetch(invoice_id, timeout=5)
+        if (
+            invoice.get("id") != invoice_id
+            or invoice.get("subscription_id") != subscription_id
+            or invoice.get("payment_id") != payment["id"]
+            or (invoice.get("order_id") and invoice["order_id"] != payment.get("order_id"))
+        ):
+            raise RuntimeError("Razorpay invoice does not match the capture")
+    elif payment.get("subscription_id") != subscription_id:
+        raise RuntimeError("Razorpay has not confirmed the subscription payment linkage")
+    return provider_sub
+
+
 def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str, Any]) -> None:
     """Apply a verified Razorpay webhook event directly against PostgreSQL functions and tables."""
     payment = payload.get("payload", {}).get("payment", {}).get("entity", {})
     subscription = payload.get("payload", {}).get("subscription", {}).get("entity", {})
 
     if event_type == "payment.captured":
-        if payment.get("status") != "captured" or type(payment.get("amount")) is not int or payment["amount"] <= 0:
-            raise RuntimeError("Capture event must contain a captured payment with a positive amount")
+        payment = _fetch_capture(payment)
         provider_order_id = payment.get("order_id")
-        payment_id = payment.get("id")
-        if not provider_order_id or not payment_id:
-            raise RuntimeError("Captured payment is missing its IDs")
-
-        try:
-            with conn.transaction():
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        SELECT public.apply_payment_success(
-                          %s::text, %s::text, %s::text, %s::integer, %s::boolean
-                        )
-                        """,
-                        (
-                            provider_order_id,
-                            payment_id,
-                            payment.get("method"),
-                            int(payment.get("amount", 0)),
-                            False,
-                        ),
-                    )
-        except NoDataFound:
-            # Autopay payments arrive without a pre-existing checkout order row and are handled by subscription.charged.
-            logger.info("Captured payment belongs to an autopay flow: %s", payment_id)
+        if not provider_order_id:
+            # Recurring captures are applied by subscription.charged.
             return
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT o.amount, o.currency, o.checkout_razorpay_mode
+                  FROM public.orders o
+                 WHERE o.provider_order_id = %s AND o.payment_provider = 'razorpay'
+                   AND o.checkout_subscription_id IS NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM public.subscriptions s
+                        WHERE s.order_id = o.id AND s.provider_subscription_id IS NOT NULL
+                   )
+                 FOR UPDATE OF o
+                """,
+                (provider_order_id,),
+            )
+            order = cur.fetchone()
+            if not order:
+                return
+            if (
+                order["checkout_razorpay_mode"] not in (None, settings.razorpay_mode)
+                or order["amount"] != payment["amount"]
+                or order["currency"] != payment["currency"]
+            ):
+                raise RuntimeError("Razorpay capture does not match the local order")
+            cur.execute(
+                """SELECT public.apply_payment_success(
+                     %s::text, %s::text, %s::text, %s::integer, %s::boolean
+                   )""",
+                (provider_order_id, payment["id"], payment.get("method"), payment["amount"], False),
+            )
 
         enqueue_invoice(conn, payment)
 
@@ -96,7 +153,7 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
                 )
 
     elif event_type == "subscription.charged":
-        if payment.get("status") != "captured" or int(payment.get("amount") or 0) <= 0:
+        if payment.get("status") != "captured" or type(payment.get("amount")) is not int or payment["amount"] <= 0:
             raise RuntimeError("Subscription charge must contain a captured payment with a positive amount")
         raw_notes = subscription.get("notes")
         notes = raw_notes if isinstance(raw_notes, dict) else {}
@@ -105,7 +162,39 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
         if not order_id or not payment_id or not subscription.get("id"):
             raise RuntimeError("Subscription charge is missing required IDs or order notes")
 
+        provider_client = _capture_client()
+        payment = _fetch_capture(payment, provider_client)
+        subscription = _verify_recurring_capture(provider_client, payment, subscription["id"], order_id)
+
         with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT o.currency, o.checkout_razorpay_mode, o.checkout_subscription_id,
+                       s.provider_subscription_id
+                  FROM public.orders o
+                  LEFT JOIN public.subscriptions s ON s.order_id = o.id
+                 WHERE o.id = %s AND o.payment_provider = 'razorpay'
+                 FOR UPDATE OF o
+                """,
+                (order_id,),
+            )
+            order = cur.fetchone()
+            if (
+                not order
+                or order["checkout_razorpay_mode"] not in (None, settings.razorpay_mode)
+                or (order["checkout_subscription_id"] or order["provider_subscription_id"]) != subscription["id"]
+                or order["currency"] != payment["currency"]
+            ):
+                raise RuntimeError("Razorpay subscription does not match the local order")
+            cur.execute(
+                "SELECT 1 FROM public.subscription_payments WHERE provider_payment_id = %s",
+                (payment_id,),
+            )
+            if cur.fetchone():
+                # A browser verification or another event already applied the charge.
+                # Enqueue is independently idempotent and can recover a failed enqueue.
+                enqueue_invoice(conn, payment, recurring=True)
+                return
             cur.execute(
                 """
                 SELECT public.apply_subscription_charged(
@@ -225,7 +314,7 @@ async def razorpay_webhook(request: Request):
             return {"status": "duplicate"}
 
         try:
-            dispatch_event(conn, event_type, payload)
+            await run_in_threadpool(dispatch_event, conn, event_type, payload)
             with conn.cursor() as cur:
                 cur.execute(
                     """

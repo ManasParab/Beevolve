@@ -165,6 +165,13 @@
         font-size: clamp(36px, 12vw, 52px);
       }
     }
+    .catalog-actions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;align-items:stretch;margin-top:auto;padding-top:16px}.plan{display:flex;flex-direction:column}.catalog-actions>a,.catalog-actions>button{width:100%;justify-content:center;text-align:center}@media(max-width:450px){.catalog-actions{grid-auto-flow:row}}
+    .catalog-actions .buy-service,.catalog-secondary{min-height:44px;margin:0}
+    .catalog-secondary{display:inline-flex;align-items:center;padding:0 14px;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;text-decoration:none}
+    .catalog-summary{display:grid;gap:6px;margin-top:12px;color:var(--text-muted);font-size:13px}
+    .catalog-summary strong{color:var(--text)}
+    .catalog-summary .catalog-subscribed{color:#78d6a0}
+    .catalog-price-caption{display:block;font-size:12px;color:var(--text-muted);margin-bottom:5px}
   </style>
 </head>
 
@@ -187,13 +194,12 @@
       <h1>More momentum,<br><em>one service at a time.</em></h1>
 
       <p class="subscriptions-lede">
-        Choose a one-time service or Beevolve Premium's monthly
-        subscription.
+        Choose a service and review its available payment options.
       </p>
 
       <div class="plans">
         <!-- Resume Architect -->
-        <article class="plan featured">
+        <article class="plan">
           <span class="plan-label">AI Resume Studio</span>
           <h2>Resume Architect</h2>
           <p>
@@ -216,7 +222,7 @@
         </article>
 
         <!-- Career Toolkit -->
-        <article class="plan featured">
+        <article class="plan">
           <span class="plan-label">Most popular</span>
           <h2>Career Toolkit</h2>
           <p>
@@ -284,26 +290,7 @@
           </button>
         </article>
 
-        <article class="plan">
-          <span class="plan-label">Monthly subscription</span>
-          <h2>Beevolve Premium Plan</h2>
-          <p>
-            Unlock Beevolve Premium with a recurring monthly payment.
-          </p>
 
-          <div class="plan-price">
-            Loading price...
-          </div>
-
-          <button
-            type="button"
-            class="btn-primary buy-service"
-            data-service="Beevolve Premium Plan"
-            data-plan-id=""
-            disabled>
-            Choose Premium <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
-          </button>
-        </article>
       </div>
 
       <a class="back-home" href="dashboard.html" style="display:inline-flex;align-items:center;gap:6px;">
@@ -331,8 +318,16 @@
           throw new Error("Unable to load service pricing.");
         }
         const data = await response.json();
+        const userRecords = await Promise.all(["me", "history"].map(async path => {
+          try {
+            const result = await fetch(`${API_BASE}/api/subscriptions/${path}`, {credentials: "include"});
+            return result.ok ? result.json() : {};
+          } catch { return {}; }
+        }));
+        const entitlements = userRecords[0].subscriptions || [];
+        const history = userRecords[1].history || [];
         const plansByName = new Map();
-        (data.plans || []).forEach(plan => {
+        (data.plans || []).filter(plan => plan.slug !== "beevolve-premium").forEach(plan => {
           const key = String(plan.name).toLowerCase();
           const productPlans = plansByName.get(key) || [];
           productPlans.push(plan);
@@ -373,14 +368,92 @@
             return;
           }
 
-          const oneTimePlan = productPlans.find(plan => !plan.recurring_only && plan.plan_interval !== "monthly")
+          const oneTimePlan = productPlans.find(plan => plan.checkout_scope === "test" && plan.plan_interval === "monthly")
+            || productPlans.find(plan => !plan.recurring_only && plan.plan_interval !== "monthly")
             || productPlans.find(plan => !plan.recurring_only);
           if (!oneTimePlan) {
             priceEl.textContent = "Unavailable";
             button.disabled = true;
             return;
           }
-          priceEl.textContent = `Rs. ${oneTimePlan.amount_rupees} / one time`;
+          const formatted = new Intl.NumberFormat("en-IN", {style: "currency", currency: oneTimePlan.currency}).format(oneTimePlan.amount_paise / 100);
+          priceEl.textContent = `${formatted} · Manual Renewal`;
+          const productId = oneTimePlan.product_id;
+          const owned = entitlements.filter(item => item.product_id === productId);
+          const current = owned.some(item => item.subscription_status === "active" &&
+            (!item.starts_at || Date.parse(item.starts_at) <= Date.now()) &&
+            (!item.expires_at || Date.parse(item.expires_at) > Date.now()));
+          const ongoing = owned.some(item => item.provider_subscription_id &&
+            (item.auto_renew || ["authenticated", "pending", "halted", "paused"].includes(item.auth_status)));
+          const last = history.find(item => item.product_id === productId);
+          const actions = document.createElement("div");
+          actions.className = "catalog-actions";
+          button.before(actions);
+          actions.append(button);
+          const summary = document.createElement("div");
+          summary.className = "catalog-summary";
+          priceEl.before(summary);
+          const line = (label, value, css = "") => {
+            const row = document.createElement("div");
+            row.className = css;
+            row.textContent = value ? `${label} · ${value}` : label;
+            summary.append(row);
+          };
+          const dateLabel = date => new Date(date).toLocaleDateString("en-IN", {day:"numeric",month:"short",year:"numeric"});
+          const available = productPlans.filter(plan => plan.checkout_scope === "test" || plan.autopay_enabled);
+          if (available.some(plan => plan.checkout_scope === "test")) {
+            priceEl.hidden = true;
+            for (const plan of available) {
+              const recurring = plan.autopay_enabled;
+              const option = recurring ? "Monthly Subscription" : plan.plan_interval === "annual" ? "Annual Access" : "One-Time Payment";
+              const price = new Intl.NumberFormat("en-IN", {style:"currency",currency:plan.currency}).format(plan.amount_paise / 100);
+              line(option, `${price} / ${recurring ? "month" : plan.duration_days + " days"}`);
+            }
+          }
+          if (current) {
+            const paid = owned.filter(item => item.subscription_status === "active" &&
+              (!item.starts_at || Date.parse(item.starts_at) <= Date.now()) &&
+              (!item.expires_at || Date.parse(item.expires_at) > Date.now()));
+            let expiry = paid.reduce((latest, item) => item.expires_at && Date.parse(item.expires_at) > (latest ? Date.parse(latest) : 0) ? item.expires_at : latest, null);
+            for (const item of owned.filter(item => item.subscription_status === "active").sort((a,b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))) {
+              if (expiry && Date.parse(item.starts_at) <= Date.parse(expiry) && Date.parse(item.expires_at) > Date.parse(expiry)) expiry = item.expires_at;
+            }
+            const auto = owned.some(item => item.auto_renew && item.provider_subscription_id);
+            const next = owned.filter(item => item.auto_renew && item.provider_confirmed_next_payment && item.next_charge_at).sort((a,b) => Date.parse(a.next_charge_at) - Date.parse(b.next_charge_at))[0];
+            line("Subscribed", "", "catalog-subscribed");
+            line("Access Valid Until", expiry ? dateLabel(expiry) : "Unavailable");
+            line("Auto-Renewal", auto ? "On" : "Off");
+            if (next) line("Next Payment", dateLabel(next.next_charge_at));
+            priceEl.hidden = true;
+          } else {
+            const monthly = productPlans.find(plan => plan.autopay_enabled && plan.recurring_only) ||
+              productPlans.find(plan => plan.autopay_enabled);
+            if (monthly) {
+              const recurring = new Intl.NumberFormat("en-IN", {style:"currency",currency:monthly.currency}).format(monthly.amount_paise / 100);
+              line("Monthly Auto-Renewal available", `${recurring} / month`);
+            }
+          }
+          if (current || ongoing) {
+            button.dataset.manage = productId;
+            button.textContent = "Manage Subscription";
+            if (!ongoing) {
+              const renew = document.createElement("a");
+              renew.href = `dashboard.html?manage=${encodeURIComponent(productId)}&action=renew`;
+              renew.textContent = "Renew Manually";
+              renew.className = "catalog-secondary";
+              actions.append(renew);
+            }
+          } else if (last?.order_status === "pending") {
+            button.textContent = "Resume Checkout";
+            line("A checkout is pending. Beevolve will confirm it still matches the current plan.");
+            button.dataset.billing = last.checkout_subscription_id ? "auto" : "manual";
+          } else if (last?.order_status === "failed") {
+            button.textContent = "Retry Payment";
+          } else if (owned.length) {
+            button.textContent = "Renew Subscription";
+          } else {
+            button.textContent = "Purchase Service";
+          }
           button.dataset.planId = oneTimePlan.plan_id;
           button.disabled = false;
         });
@@ -399,7 +472,12 @@
     document.addEventListener("click", event => {
       const button = event.target.closest(".buy-service");
       if (!button || !button.dataset.planId) return;
+      if (button.dataset.manage) {
+        window.location.href = `dashboard.html?manage=${encodeURIComponent(button.dataset.manage)}`;
+        return;
+      }
       const params = new URLSearchParams({ plan_id: button.dataset.planId });
+      if (button.dataset.billing) params.set("billing", button.dataset.billing);
       window.location.href = `checkout.html?${params.toString()}`;
     });
   </script>

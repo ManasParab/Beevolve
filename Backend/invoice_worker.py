@@ -101,9 +101,9 @@ def process_one(conn, zoho):
             else:
                 if job["step"] == "email":
                     cur.execute("""
-                        UPDATE public.invoice_outbox SET state = 'done', last_error = NULL
+                        UPDATE public.invoice_outbox SET state = 'done', last_error = NULL, zoho_invoice_number = %s
                         WHERE id = %s
-                    """, (job["id"],))
+                    """, (remote_id, job["id"]))
                 elif remote_id:
                     if job["step"] == "contact":
                         cur.execute("""

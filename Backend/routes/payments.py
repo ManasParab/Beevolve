@@ -14,6 +14,7 @@ import razorpay
 from config import settings
 from database import get_db
 from invoice_outbox import enqueue_invoice
+from paid_access import guard_checkout
 from routes.auth import get_current_user_id
 
 router = APIRouter(prefix="/api/payments", tags=["Payments"])
@@ -36,6 +37,8 @@ class OrderRequest(BaseModel):
     service: str = ""
     plan_id: str | None = Field(default=None, min_length=1)
     coupon_code: str | None = None
+    expected_amount: int | None = Field(default=None, gt=0)
+    expected_currency: str | None = Field(default=None, min_length=3, max_length=3)
 
 
 def _as_date(value: date | str | None) -> date | None:
@@ -77,12 +80,14 @@ def create_order(
                  WHERE pl.status = 'active'
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
+                   AND pr.slug <> 'beevolve-premium'
                    AND NOT COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE)
+                   AND (to_jsonb(pl)->>'checkout_scope' IS NULL OR to_jsonb(pl)->>'checkout_scope' = %s)
                    AND pl.id = %s
                    AND (LOWER(pr.name) = LOWER(%s) OR %s = '')
                  LIMIT 1
                 """,
-                (plan_uuid, data.service.strip(), data.service.strip()),
+                (settings.razorpay_mode, plan_uuid, data.service.strip(), data.service.strip()),
             )
         else:
             cur.execute(
@@ -93,12 +98,14 @@ def create_order(
                  WHERE pl.status = 'active'
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
+                   AND pr.slug <> 'beevolve-premium'
                    AND NOT COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE)
+                   AND (to_jsonb(pl)->>'checkout_scope' IS NULL OR to_jsonb(pl)->>'checkout_scope' = %s)
                    AND LOWER(pr.name) = LOWER(%s)
                  ORDER BY pl.created_date ASC
                  LIMIT 1
                 """,
-                (data.service.strip(),),
+                (settings.razorpay_mode, data.service.strip()),
             )
         plan = cur.fetchone()
 
@@ -108,6 +115,7 @@ def create_order(
                 detail="Unknown or inactive service.",
             )
 
+        pending = guard_checkout(conn, user_id, plan["id"], recurring=False)
         final_amount = int(plan["amount"])
         currency = str(plan["currency"])
         coupon_id = None
@@ -153,6 +161,30 @@ def create_order(
 
             coupon_id = str(coupon["id"])
 
+    if ((data.expected_amount is not None and data.expected_amount != final_amount)
+        or (data.expected_currency is not None and data.expected_currency != currency)):
+        raise HTTPException(409, "The checkout price changed. Reload to review the current amount.")
+
+    if pending:
+        if (
+            not pending["provider_order_id"] or pending["plan_id"] != plan["id"]
+            or pending["amount"] != final_amount or pending["currency"] != currency
+            or str(pending["coupon_id"]) != str(coupon_id)
+        ):
+            raise HTTPException(409, "An earlier checkout is pending with different details.")
+        try:
+            existing = client.order.fetch(pending["provider_order_id"])
+        except Exception as exc:
+            raise HTTPException(502, "Could not confirm your earlier checkout.") from exc
+        if (
+            existing.get("id") != pending["provider_order_id"]
+            or existing.get("status") not in {"created", "attempted"}
+            or existing.get("amount") != final_amount or existing.get("currency") != currency
+        ):
+            raise HTTPException(409, "Your earlier checkout needs review before another payment.")
+        return {"id": existing["id"], "amount": final_amount, "currency": currency,
+                "key_id": settings.razorpay_key_id}
+
     order_id = str(uuid.uuid4())
 
     try:
@@ -174,12 +206,16 @@ def create_order(
             detail="Unable to create the payment order. Please try again.",
         ) from exc
 
+    if (not razorpay_order.get("id") or razorpay_order.get("amount") != final_amount
+        or razorpay_order.get("currency") != currency):
+        raise HTTPException(502, "Razorpay returned a different checkout amount. Payment was not opened.")
+
     with conn.cursor() as cur:
         cur.execute(
             """
             INSERT INTO public.orders
-              (id, user_id, coupon_id, provider_order_id, payment_provider, amount, currency)
-            VALUES (%s, %s, %s, %s, 'razorpay', %s, %s)
+              (id, user_id, coupon_id, provider_order_id, payment_provider, amount, currency, checkout_razorpay_mode)
+            VALUES (%s, %s, %s, %s, 'razorpay', %s, %s, %s)
             """,
             (
                 order_id,
@@ -188,6 +224,7 @@ def create_order(
                 razorpay_order["id"],
                 final_amount,
                 currency,
+                settings.razorpay_mode,
             ),
         )
         cur.execute(
@@ -223,7 +260,7 @@ def verify_payment(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, provider_order_id, amount, payment_status
+            SELECT id, provider_order_id, amount, payment_status, currency, checkout_razorpay_mode
               FROM public.orders
              WHERE provider_order_id = %s
                AND user_id = %s
@@ -252,10 +289,14 @@ def verify_payment(
             detail="Unable to check the payment status. Please try again.",
         ) from exc
 
-    if payment.get("order_id") != data.razorpay_order_id:
+    if order.get("checkout_razorpay_mode") not in (None, settings.razorpay_mode):
+        raise HTTPException(400, "Payment environment mismatch.")
+    if payment.get("id") != data.razorpay_payment_id or payment.get("order_id") != data.razorpay_order_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Payment order mismatch.")
 
-    if int(payment.get("amount", -1)) != int(order["amount"]):
+    if payment.get("currency") != order["currency"]:
+        raise HTTPException(400, "Payment currency mismatch.")
+    if type(payment.get("amount")) is not int or payment["amount"] <= 0 or payment["amount"] != order["amount"]:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Payment amount mismatch.")
 
     payment_status = payment.get("status")
@@ -276,10 +317,19 @@ def verify_payment(
                 ),
             )
         enqueue_invoice(conn, payment)
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT MAX(expires_at) AS expires_at FROM public.subscriptions WHERE order_id = %s",
+                (order["id"],),
+            )
+            expiry = cur.fetchone()["expires_at"]
         conn.commit()
         return {
             "success": True,
             "message": "Payment verified successfully!",
+            "amount": payment["amount"],
+            "currency": payment["currency"],
+            "expires_at": expiry,
         }
 
     if payment_status == "authorized":

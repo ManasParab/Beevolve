@@ -4,10 +4,10 @@ from unittest.mock import MagicMock, patch
 import uuid
 
 from database import open_connection
-from routes import subscriptions
+from routes import subscriptions, webhooks
 
 
-def test_emandate_test_mode_activates_and_records_payment():
+def test_emandate_test_mode_does_not_record_payment():
     from config import settings
     if "postgres:test@" in settings.database_url:
         import pytest
@@ -76,7 +76,7 @@ def test_emandate_test_mode_activates_and_records_payment():
                 conn=conn,
             )
 
-        assert res["success"] is True, res
+        assert res["success"] is False and res["pending"] is True, res
 
         with conn.cursor() as cur:
             cur.execute("SELECT order_status, payment_status, payment_mode FROM public.orders WHERE id = %s", (order_id,))
@@ -97,11 +97,8 @@ def test_emandate_test_mode_activates_and_records_payment():
             )
             inv_row = cur.fetchone()
 
-        assert ord_row["order_status"] == "placed" and ord_row["payment_status"] == "credited"
-        assert sub_row["subscription_status"] == "active" and sub_row["auto_renew"] is True
-        assert pay_row["amount"] == plan["amount"] and pay_row["payment_status"] == "captured"
-        if inv_row is not None:
-            assert inv_row["amount"] == plan["amount"]
+        assert ord_row["order_status"] == "pending"
+        assert sub_row is None and pay_row is None and inv_row is None
     finally:
         conn.rollback()
         with conn.cursor() as cur:
@@ -116,7 +113,7 @@ def test_emandate_test_mode_activates_and_records_payment():
 
 
 if __name__ == "__main__":
-    test_emandate_test_mode_activates_and_records_payment()
+    test_emandate_test_mode_does_not_record_payment()
     print("EMANDATE_TESTMODE_E2E_PASSED!")
 
 
@@ -143,18 +140,28 @@ def test_recurring_webhooks_end_to_end():
     evt2 = "evt_wh2_" + order_id[:8]
     evt_act = "evt_act_" + order_id[:8]
 
-    def _send_webhook(event_id: str, payload: dict):
+    def _send_webhook(event_id: str, payload: dict, *, provider_status="captured"):
         raw = json.dumps(payload).encode("utf-8")
         sig = hmac.new(settings.razorpay_webhook_secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
-        return TestClient(app).post(
-            "/api/webhooks/razorpay",
-            content=raw,
-            headers={
-                "Content-Type": "application/json",
-                "X-Razorpay-Event-Id": event_id,
-                "X-Razorpay-Signature": sig,
-            },
-        )
+        entities = payload.get("payload", {})
+        sub = entities.get("subscription", {}).get("entity", {})
+        payment = entities.get("payment", {}).get("entity", {})
+        with patch.object(webhooks, "_capture_client") as mock_provider, patch.dict(
+            "os.environ", {"ZOHO_INVOICING_ENABLED": "true"}
+        ):
+            mock_provider.return_value.payment.fetch.return_value = {
+                **payment, "status": provider_status, "subscription_id": sub.get("id"),
+            }
+            mock_provider.return_value.subscription.fetch.return_value = sub
+            return TestClient(app).post(
+                "/api/webhooks/razorpay",
+                content=raw,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Razorpay-Event-Id": event_id,
+                    "X-Razorpay-Signature": sig,
+                },
+            )
 
     try:
         with conn.cursor() as cur:
@@ -185,18 +192,29 @@ def test_recurring_webhooks_end_to_end():
         conn.commit()
 
         # 1. Cycle 1 subscription.charged webhook (with notes.order_id as Razorpay sends)
-        r1 = _send_webhook(evt1, {
+        cycle_one = {
             "event": "subscription.charged",
             "payload": {
                 "subscription": {"entity": {"id": sub_prov, "notes": {"order_id": order_id}, "current_end": 1800000000, "charge_at": 1800000000}},
                 "payment": {"entity": {"id": pay1, "order_id": "ord_c1", "status": "captured", "amount": plan["amount"], "currency": plan["currency"], "method": "upi", "created_at": 1796000000}},
             },
-        })
+        }
+        assert _send_webhook(evt1, cycle_one, provider_status="authorized").status_code == 500
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS cnt FROM public.webhook_events WHERE event_id = %s", (evt1,))
+            assert cur.fetchone()["cnt"] == 0
+            cur.execute("SELECT COUNT(*) AS cnt FROM public.invoice_outbox WHERE order_id = %s", (order_id,))
+            assert cur.fetchone()["cnt"] == 0
+            cur.execute("SELECT COUNT(*) AS cnt FROM public.subscriptions WHERE order_id = %s", (order_id,))
+            assert cur.fetchone()["cnt"] == 0
+        r1 = _send_webhook(evt1, cycle_one)
         assert r1.status_code == 200 and r1.json()["status"] == "processed"
 
         # Duplicate event_id must return duplicate
         r_dup = _send_webhook(evt1, {"event": "subscription.charged", "payload": {}})
         assert r_dup.status_code == 200 and r_dup.json()["status"] == "duplicate"
+
+        assert _send_webhook(evt1 + "_again", cycle_one).json()["status"] == "processed"
 
         # 2. Cycle 2 renewal subscription.charged webhook
         r2 = _send_webhook(evt2, {
@@ -218,13 +236,23 @@ def test_recurring_webhooks_end_to_end():
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) AS cnt FROM public.subscription_payments WHERE provider_payment_id IN (%s, %s)", (pay1, pay2))
             assert cur.fetchone()["cnt"] == 2
+            cur.execute("SELECT COUNT(*) AS cnt FROM public.invoice_outbox WHERE order_id = %s", (order_id,))
+            assert cur.fetchone()["cnt"] == 2
             cur.execute("SELECT subscription_status, auto_renew FROM public.subscriptions WHERE provider_subscription_id = %s", (sub_prov,))
             sub_row = cur.fetchone()
             assert sub_row["subscription_status"] == "active" and sub_row["auto_renew"] is True
+        history = subscriptions.get_purchase_history(user_id, conn)["history"]
+        assert {entry["payment_id"] for entry in history} == {pay1, pay2}
+        assert {entry["invoice_state"] for entry in history} == {"queued"}
+        product_id = history[0]["product_id"]
+        assert len(subscriptions.list_service_invoices(product_id, user_id, conn)["invoices"]) == 2
+        assert subscriptions.list_service_invoices(uuid.uuid4(), user_id, conn)["invoices"] == []
+        assert subscriptions.list_service_invoices(product_id, str(uuid.uuid4()), conn)["invoices"] == []
+        assert subscriptions.get_purchase_history(str(uuid.uuid4()), conn)["history"] == []
     finally:
         conn.rollback()
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM public.webhook_events WHERE event_id IN (%s, %s, %s)", (evt1, evt2, evt_act))
+            cur.execute("DELETE FROM public.webhook_events WHERE event_id IN (%s, %s, %s, %s)", (evt1, evt2, evt_act, evt1 + "_again"))
             cur.execute("DELETE FROM public.invoice_outbox WHERE order_id = %s", (order_id,))
             cur.execute("DELETE FROM public.subscription_payments WHERE provider_payment_id IN (%s, %s)", (pay1, pay2))
             cur.execute("DELETE FROM public.subscriptions WHERE order_id = %s", (order_id,))

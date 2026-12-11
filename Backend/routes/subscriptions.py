@@ -12,8 +12,12 @@ from pydantic import BaseModel, Field
 import razorpay
 
 from config import settings
+from fastapi.responses import Response
+import httpx
+from zoho_service import ZohoInvoice
 from database import get_db
 from invoice_outbox import enqueue_invoice
+from paid_access import guard_checkout
 from routes.auth import get_current_user_id
 from routes.webhooks import epoch_to_dt
 from razorpay_plans import matches_monthly_plan
@@ -45,6 +49,7 @@ class SubscriptionVerification(BaseModel):
     razorpay_signature: str = Field(min_length=1)
 
 
+AUTOPAY_CYCLES = 12
 TERMINAL_SUBSCRIPTION_STATES = {"cancelled", "completed", "expired"}
 
 
@@ -59,7 +64,7 @@ def _checkout_response(order_id, subscription):
     }
 
 
-def _resume_recurring_checkout(conn, user_id, product_id):
+def _resume_recurring_checkout(conn, user_id, product_id, plan):
     with conn.cursor() as cur:
         # Hold the transaction lock until the new pending order is reserved.
         cur.execute(
@@ -69,6 +74,7 @@ def _resume_recurring_checkout(conn, user_id, product_id):
         cur.execute(
             """
             SELECT DISTINCT o.id, o.order_status, o.checkout_razorpay_mode,
+                            oi.plan_id, o.amount, o.currency,
                             COALESCE(o.checkout_subscription_id, s.provider_subscription_id) AS subscription_id
               FROM public.orders o
               JOIN public.order_items oi ON oi.order_id = o.id
@@ -86,6 +92,7 @@ def _resume_recurring_checkout(conn, user_id, product_id):
 
     pending = None
     unresolved = False
+    incompatible = False
     for order in orders:
         subscription_id = order["subscription_id"]
         if not subscription_id:
@@ -104,6 +111,23 @@ def _resume_recurring_checkout(conn, user_id, product_id):
         if state in TERMINAL_SUBSCRIPTION_STATES:
             continue
         if state == "created" and subscription.get("short_url"):
+            provider_plan_id = plan.get("selected_provider_plan_id")
+            if (
+                pending or not provider_plan_id
+                or order["plan_id"] != plan["id"]
+                or order["amount"] != plan["amount"] or order["currency"] != plan["currency"]
+                or subscription.get("plan_id") != provider_plan_id
+                or subscription.get("total_count") != AUTOPAY_CYCLES
+            ):
+                incompatible = True
+                continue
+            try:
+                provider_plan = client.plan.fetch(provider_plan_id, timeout=5)
+            except Exception as exc:
+                raise HTTPException(503, "Razorpay is temporarily unavailable. Your existing checkout was preserved.") from exc
+            if not matches_monthly_plan(provider_plan, provider_plan_id, plan):
+                incompatible = True
+                continue
             pending = _checkout_response(order["id"], subscription)
             continue
         raise HTTPException(
@@ -115,6 +139,8 @@ def _resume_recurring_checkout(conn, user_id, product_id):
             status_code=409,
             detail="An earlier Autopay checkout is still being confirmed. Please try again later or contact support.",
         )
+    if incompatible:
+        raise HTTPException(409, "An existing Auto-Renewal checkout conflicts with the current plan or pricing. No new checkout was created.")
     return pending
 
 
@@ -142,6 +168,7 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
                    pl.duration_days,
                    pl.amount AS amount_paise,
                    pl.currency,
+                   to_jsonb(pl)->>'checkout_scope' AS checkout_scope,
                    COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE) AS recurring_only,
                    pl.{RAZORPAY_PLAN_COLUMN} AS selected_provider_plan_id
               FROM public.mst_plan pl
@@ -149,8 +176,11 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
              WHERE pl.status = 'active'
                AND pr.status = 'active'
                AND pr.is_active = TRUE
+                   AND pr.slug <> 'beevolve-premium'
+               AND (to_jsonb(pl)->>'checkout_scope' IS NULL OR to_jsonb(pl)->>'checkout_scope' = %s)
              ORDER BY pl.created_date ASC
             """,
+            (settings.razorpay_mode,),
         )
         rows = cur.fetchall()
 
@@ -174,7 +204,9 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
                 "amount_paise": amount_paise,
                 "amount_rupees": amount_rupees,
                 "currency": row["currency"],
+                "checkout_scope": row.get("checkout_scope"),
                 "recurring_only": row.get("recurring_only", False),
+                "billing_cycles": AUTOPAY_CYCLES if row["plan_interval"] == "monthly" else None,
                 "autopay_enabled": (
                     row["plan_interval"] == "monthly"
                     and bool(row.get("selected_provider_plan_id"))
@@ -220,6 +252,7 @@ def create_subscription(
                    AND pl.status = 'active'
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
+                   AND pr.slug <> 'beevolve-premium'
                  LIMIT 1
                 """,
                 (plan_uuid,),
@@ -239,6 +272,7 @@ def create_subscription(
                    AND pl.status = 'active'
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
+                   AND pr.slug <> 'beevolve-premium'
                  ORDER BY COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE) DESC,
                           pl.created_date ASC
                  LIMIT 1
@@ -259,9 +293,10 @@ def create_subscription(
             detail="Monthly Autopay requires a monthly PostgreSQL plan.",
         )
 
-    pending = _resume_recurring_checkout(conn, user_id, plan["product_id"])
+    pending = _resume_recurring_checkout(conn, user_id, plan["product_id"], plan)
     if pending:
         return pending
+    guard_checkout(conn, user_id, plan["id"], recurring=True)
 
     provider_plan_id = plan.get("selected_provider_plan_id")
     if not provider_plan_id:
@@ -318,7 +353,7 @@ def create_subscription(
             {
                 "plan_id": provider_plan_id,
                 "customer_notify": 1,
-                "total_count": 12,
+                "total_count": AUTOPAY_CYCLES,
                 "notes": {
                     "order_id": order_id,
                 },
@@ -450,8 +485,8 @@ def verify_subscription(
 
     mandate_authorized = False
     try:
-        subscription = client.subscription.fetch(data.razorpay_subscription_id)
-        payment = client.payment.fetch(data.razorpay_payment_id)
+        subscription = client.subscription.fetch(data.razorpay_subscription_id, timeout=5)
+        payment = client.payment.fetch(data.razorpay_payment_id, timeout=5)
         if subscription.get("id") != data.razorpay_subscription_id:
             raise HTTPException(status_code=400, detail="Subscription ID mismatch.")
         linked = _verify_payment_belongs_to_subscription(
@@ -466,6 +501,12 @@ def verify_subscription(
         )
     except HTTPException:
         raise
+    except razorpay.errors.BadRequestError as exc:
+        if str(exc).strip().lower() == "too many requests":
+            raise HTTPException(
+                503, "Razorpay is temporarily limiting verification requests. Please wait and retry verification without paying again.",
+            ) from exc
+        raise HTTPException(502, "Razorpay could not verify this checkout. Do not pay again until its status is known.") from exc
     except Exception as exc:
         logger.exception(
             "Unable to fetch Razorpay subscription %s or payment %s",
@@ -474,7 +515,7 @@ def verify_subscription(
         )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unable to check the subscription status. Please try again.",
+            detail="Razorpay is temporarily unavailable. Retry verification without making another payment.",
         ) from exc
 
     raw_notes = subscription.get("notes")
@@ -506,46 +547,6 @@ def verify_subscription(
         raise HTTPException(status_code=400, detail="Payment currency mismatch.")
 
     if mandate_authorized:
-        # In Razorpay Test Mode, eMandate checkout only creates a ₹0 authorized
-        # mandate and Razorpay does not auto-debit the first cycle. Once the
-        # Razorpay signature and subscription/payment linkage are verified, record
-        # the first cycle identically to a captured subscription charge.
-        if settings.razorpay_mode == "test":
-            charge_amount = int(order["amount"])
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT public.apply_subscription_charged(
-                      %s::uuid, %s::text, %s::text, %s::text, %s::integer,
-                      %s::timestamptz, %s::timestamptz, %s::timestamptz, %s::text
-                    )
-                    """,
-                    (
-                        order_uuid,
-                        data.razorpay_subscription_id,
-                        data.razorpay_payment_id,
-                        payment.get("order_id"),
-                        charge_amount,
-                        epoch_to_dt(payment.get("created_at")),
-                        epoch_to_dt(subscription.get("current_end")),
-                        epoch_to_dt(subscription.get("charge_at")),
-                        payment.get("method"),
-                    ),
-                )
-            _set_autopay_schedule(conn, order_uuid, subscription)
-            enqueue_invoice(
-                conn,
-                {**payment, "amount": charge_amount, "status": "captured"},
-                recurring=True,
-            )
-            conn.commit()
-            return {
-                "success": True,
-                "message": "eMandate authorized and subscription activated!",
-            }
-
-        # In Live Mode (or when linkage is not yet published), do not grant access
-        # until bank debit (subscription.charged) is confirmed.
         amount = f'{int(order["amount"]) / 100:.2f}'.rstrip("0").rstrip(".")
         price = f"₹{amount}" if order["currency"] == "INR" else f'{order["currency"]} {amount}'
         return {
@@ -625,6 +626,218 @@ def verify_subscription(
     }
 
 
+@router.post("/{subscription_id}/turn-off-auto-renewal")
+def turn_off_auto_renewal(
+    subscription_id: UUID,
+    user_id: str = Depends(get_current_user_id),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    if client is None:
+        raise HTTPException(status_code=503, detail="Payment service is currently unavailable.")
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT s.provider_subscription_id, s.order_id, s.expires_at,
+                   o.checkout_razorpay_mode
+              FROM public.subscriptions s JOIN public.orders o ON o.id = s.order_id
+             WHERE s.id = %s AND s.user_id = %s AND s.provider_subscription_id IS NOT NULL
+             FOR UPDATE OF s
+            """,
+            (subscription_id, user_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Recurring subscription not found.")
+        if row["checkout_razorpay_mode"] not in (None, settings.razorpay_mode):
+            raise HTTPException(status_code=409, detail="This subscription belongs to another payment environment.")
+        sid = row["provider_subscription_id"]
+        try:
+            remote = client.subscription.fetch(sid)
+            notes = remote.get("notes")
+            if remote.get("id") != sid or not isinstance(notes, dict) or notes.get("order_id") != str(row["order_id"]):
+                raise HTTPException(status_code=409, detail="Could not confirm subscription ownership with Razorpay.")
+            if remote.get("status") not in TERMINAL_SUBSCRIPTION_STATES:
+                # Stop provider billing now. Beevolve retains the already-paid access period.
+                client.subscription.cancel(sid, {"cancel_at_cycle_end": 0})
+                remote = client.subscription.fetch(sid)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="Razorpay did not confirm that Auto-Renewal stopped. Check again before retrying.") from exc
+        if remote.get("id") != sid or remote.get("status") not in TERMINAL_SUBSCRIPTION_STATES:
+            raise HTTPException(status_code=502, detail="Razorpay has not confirmed that Auto-Renewal stopped.")
+        cur.execute(
+            "SELECT public.apply_subscription_status(%s::text, 'cancelled', NULL)",
+            (sid,),
+        )
+    return {"auto_renew": False, "access_valid_until": row["expires_at"]}
+
+
+@router.post("/orders/{order_id}/discard-recurring-checkout")
+def discard_recurring_checkout(
+    order_id: UUID,
+    user_id: str = Depends(get_current_user_id),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    if client is None:
+        raise HTTPException(503, "Razorpay is temporarily unavailable.")
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT checkout_subscription_id, order_status, provider_payment_id
+                 FROM public.orders WHERE id = %s AND user_id = %s
+                  AND checkout_razorpay_mode = %s AND payment_provider = 'razorpay'
+                 FOR UPDATE""", (order_id, user_id, settings.razorpay_mode),
+        )
+        order = cur.fetchone()
+        if not order or not order["checkout_subscription_id"]:
+            raise HTTPException(404, "Pending recurring checkout not found.")
+        if order["order_status"] not in {"pending", "failed"} or order["provider_payment_id"]:
+            raise HTTPException(409, "This checkout has payment activity and cannot be discarded.")
+        sid = order["checkout_subscription_id"]
+        try:
+            remote = client.subscription.fetch(sid, timeout=5)
+            notes = remote.get("notes")
+            if remote.get("id") != sid or not isinstance(notes, dict) or notes.get("order_id") != str(order_id):
+                raise HTTPException(409, "Razorpay could not confirm the checkout reference.")
+            if remote.get("status") not in TERMINAL_SUBSCRIPTION_STATES:
+                if (remote.get("status") != "created" or remote.get("paid_count") != 0
+                    or remote.get("auth_attempts") != 0 or remote.get("charge_at")
+                    or remote.get("token_id") or remote.get("payment_method")):
+                    raise HTTPException(409, "Razorpay reports authorization or billing activity. This checkout cannot be discarded.")
+                invoices = client.invoice.all({"subscription_id": sid, "count": 100}, timeout=5)
+                items = invoices.get("items")
+                if (not isinstance(items, list) or len(items) >= 100
+                    or any(i.get("subscription_id") != sid or i.get("payment_id")
+                           or (i.get("status") == "issued" and i.get("amount_paid") != 0)
+                           or i.get("status") not in {"draft", "issued", "expired", "cancelled", "failed"}
+                           for i in items)):
+                    raise HTTPException(409, "Razorpay reports invoice activity that prevents safe discard.")
+                client.subscription.cancel(sid, {"cancel_at_cycle_end": 0}, timeout=5)
+                remote = client.subscription.fetch(sid, timeout=5)
+            if remote.get("id") != sid or remote.get("status") not in TERMINAL_SUBSCRIPTION_STATES:
+                raise HTTPException(503, "Razorpay has not confirmed closure. Retry Discard Checkout.")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(503, "Razorpay could not verify closure. Retry Discard Checkout before starting a replacement.") from exc
+        cur.execute("UPDATE public.orders SET order_status = 'failed' WHERE id = %s AND order_status = 'pending'", (order_id,))
+    return {"discarded": True}
+
+
+@router.get("/history")
+def get_purchase_history(
+    user_id: str = Depends(get_current_user_id),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT o.id AS order_id, pr.id AS product_id, pr.name AS product_name, pr.slug AS product_slug,
+                   o.created_date, o.order_status, o.checkout_subscription_id,
+                   s.subscription_status, s.starts_at, s.expires_at,
+                   COALESCE(sp.provider_payment_id, o.provider_payment_id) AS payment_id,
+                   COALESCE(sp.payment_status, o.payment_status) AS payment_status,
+                   COALESCE(sp.amount, oi.amount) AS amount, o.currency,
+                   COALESCE(sp.payment_date, inv.paid_date::timestamptz) AS payment_date,
+                   inv.id AS invoice_id, inv.state AS invoice_state,
+                   (inv.id IS NOT NULL OR (sp.id IS NULL AND o.signature_verified
+                      AND o.payment_status = 'credited' AND o.provider_payment_id IS NOT NULL)) AS verified_paid
+              FROM public.orders o
+              JOIN public.order_items oi ON oi.order_id = o.id
+              JOIN public.mst_plan pl ON pl.id = oi.plan_id
+              JOIN public.mst_product pr ON pr.id = pl.product_id
+              LEFT JOIN public.subscriptions s ON s.order_id = o.id AND s.plan_id = oi.plan_id
+              LEFT JOIN public.subscription_payments sp ON sp.subscription_id = s.id
+              LEFT JOIN public.invoice_outbox inv ON inv.order_id = o.id
+                AND inv.provider_payment_id = COALESCE(sp.provider_payment_id, o.provider_payment_id)
+             WHERE o.user_id = %s
+               AND (o.checkout_razorpay_mode IS NULL OR o.checkout_razorpay_mode = %s)
+             ORDER BY COALESCE(sp.payment_date, o.created_date) DESC
+            """,
+            (user_id, settings.razorpay_mode),
+        )
+        return {"history": cur.fetchall()}
+
+
+@router.get("/products/{product_id}/invoices")
+def list_service_invoices(
+    product_id: uuid.UUID,
+    user_id: str = Depends(get_current_user_id),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT q.id, q.zoho_invoice_number AS invoice_number, q.paid_date,
+                   q.amount, q.currency, q.state, q.step, q.customer_name, q.service_name,
+                   q.provider_payment_id AS payment_reference,
+                   (SELECT max(s.expires_at) FROM public.subscriptions s WHERE s.order_id = o.id
+                     AND s.provider_subscription_id IS NULL) AS access_valid_until,
+                   (q.zoho_invoice_id IS NOT NULL AND q.zoho_payment_id IS NOT NULL
+                     AND q.step = 'email') AS pdf_available,
+                   EXISTS (SELECT 1 FROM public.subscriptions s
+                           JOIN public.subscription_payments sp ON sp.subscription_id = s.id
+                           WHERE s.order_id = o.id AND sp.provider_payment_id = q.provider_payment_id)
+                     AS recurring
+              FROM public.invoice_outbox q
+              JOIN public.orders o ON o.id = q.order_id
+             WHERE o.user_id = %s AND q.provider_mode = %s
+               AND EXISTS (
+                 SELECT 1 FROM public.order_items i JOIN public.mst_plan p ON p.id = i.plan_id
+                 WHERE i.order_id = o.id AND p.product_id = %s
+               )
+             ORDER BY q.paid_date DESC, q.id DESC
+            """,
+            (user_id, settings.razorpay_mode, product_id),
+        )
+        return {"invoices": cur.fetchall()}
+
+
+@router.get("/invoices/{invoice_id}")
+def download_invoice(
+    invoice_id: int,
+    user_id: str = Depends(get_current_user_id),
+    conn: psycopg.Connection = Depends(get_db),
+    inline: bool = False,
+):
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT inv.zoho_invoice_id, inv.zoho_organization_id
+                 FROM public.invoice_outbox inv JOIN public.orders o ON o.id = inv.order_id
+                WHERE inv.id = %s AND o.user_id = %s AND inv.provider_mode = %s
+                  AND inv.step = 'email' AND inv.zoho_payment_id IS NOT NULL""",
+            (invoice_id, user_id, settings.razorpay_mode),
+        )
+        invoice = cur.fetchone()
+    if not invoice or settings.razorpay_mode != "test":
+        raise HTTPException(404, "Paid invoice unavailable.")
+    provider_id = str(invoice["zoho_invoice_id"] or "")
+    if not provider_id.isascii() or not provider_id.isdecimal():
+        raise HTTPException(404, "Paid invoice unavailable.")
+    try:
+        with httpx.Client(timeout=12, follow_redirects=False) as http:
+            zoho = ZohoInvoice(http)
+            if invoice["zoho_organization_id"] != zoho.organization:
+                raise HTTPException(404, "Paid invoice unavailable.")
+            result = http.get(
+                f"https://www.zohoapis.in/invoice/v3/invoices/{provider_id}",
+                params={"organization_id": zoho.organization},
+                headers={"Authorization": f"Zoho-oauthtoken {zoho.access_token()}",
+                         "Accept": "application/pdf"},
+            )
+            result.raise_for_status()
+            if not result.content.startswith(b"%PDF-"):
+                raise ValueError("Zoho did not return a PDF")
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        raise HTTPException(502, "The invoice PDF is temporarily unavailable.") from exc
+    return Response(result.content, media_type="application/pdf", headers={
+        "Content-Disposition": f'{("inline" if inline else "attachment")}; filename="Beevolve-invoice-{invoice_id}.pdf"',
+        "Cache-Control": "private, no-store",
+    })
+
+
 @router.get("/me")
 def get_my_subscriptions(
     user_id: str = Depends(get_current_user_id),
@@ -638,11 +851,12 @@ def get_my_subscriptions(
                    s.subscription_status, s.starts_at, s.expires_at,
                    s.auto_renew, s.provider_subscription_id,
                    s.auth_status, s.next_charge_at, s.autopay_expires_at, s.created_date,
-                   pl.plan_interval, pl.duration_days, pl.amount, pl.currency,
+                   pl.plan_interval, pl.duration_days, COALESCE(o.amount, pl.amount) AS amount, pl.currency,
                    pr.slug AS product_slug, pr.name AS product_name,
                    pr.category AS product_category
               FROM public.subscriptions s
               JOIN public.mst_plan pl ON pl.id = s.plan_id
+              LEFT JOIN public.orders o ON o.id = s.order_id
               JOIN public.mst_product pr ON pr.id = s.product_id
              WHERE s.user_id = %s
              ORDER BY s.created_date DESC
@@ -693,6 +907,25 @@ def get_my_subscriptions(
             }
         )
 
+    # Local dates may include a fallback estimate. Only expose a charge date
+    # as confirmed when the current provider record agrees with this order.
+    if client is not None:
+        for item in subscriptions:
+            if not item["auto_renew"] or not item["provider_subscription_id"] or not item["next_charge_at"]:
+                continue
+            item["provider_confirmed_next_payment"] = False
+            try:
+                remote = client.subscription.fetch(item["provider_subscription_id"], timeout=3)
+                notes = remote.get("notes")
+                if (remote.get("id") == item["provider_subscription_id"]
+                    and remote.get("status") == "active" and type(remote.get("charge_at")) is int
+                    and isinstance(notes, dict) and notes.get("order_id") == item["order_id"]):
+                    charge = epoch_to_dt(remote["charge_at"])
+                    if charge > datetime.now(timezone.utc):
+                        item["next_charge_at"] = charge.isoformat()
+                        item["provider_confirmed_next_payment"] = True
+            except Exception:
+                logger.warning("Upcoming payment could not be confirmed with Razorpay")
     return {"subscriptions": subscriptions}
 
 

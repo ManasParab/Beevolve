@@ -12,6 +12,7 @@ import psycopg
 from config import settings
 from database import get_db
 from routes.auth import router as auth_router
+from routes.notifications import router as notifications_router
 from routes.payments import router as payments_router
 from routes.resume_architect import router as resume_architect_router
 from routes.services import router as services_router
@@ -101,6 +102,7 @@ async def security_and_origin_guard(request: Request, call_next):
 
 app.include_router(auth_router)
 app.include_router(payments_router)
+app.include_router(notifications_router)
 app.include_router(webhooks_router)
 app.include_router(subscriptions_router)
 app.include_router(services_router)

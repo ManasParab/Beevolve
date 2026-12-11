@@ -16,7 +16,7 @@
       display: flex;
       align-items: flex-start;
       gap: 12px;
-      margin: 20px 0;
+      margin: 12px 0;
       padding: 14px;
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -49,6 +49,31 @@
       font-size: 12px;
       line-height: 1.5;
     }
+    .autopay-option:has(input:checked){border-color:var(--amber);background:rgba(232,163,61,.09)}
+    .checkout-card .btn-primary{margin-top:20px}
+    .checkout-notice{margin-top:16px}
+    .checkout-card dialog{margin:auto;padding:24px;width:min(420px,calc(100% - 32px));border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text)}
+    .checkout-card dialog::backdrop{background:rgba(0,0,0,.75)}
+    .checkout-card{width:min(550px,100%);line-height:1.5}
+    .checkout-card h1{margin-top:12px}
+    .autopay-option{padding:15px 16px}
+    .autopay-option[hidden]{display:none}
+    .autopay-option:focus-within{outline:2px solid var(--amber);outline-offset:2px}
+    .checkout-notice:not([hidden]){display:block;margin:16px 0 0}
+    #consent-label{color:var(--text-muted);font-size:14px}
+    #consent-label input{accent-color:var(--amber);margin-right:7px}
+    #pay-button,#retry-verification{min-height:44px}
+    #pay-button{width:100%;justify-content:center}
+    #checkout-notice:not([hidden]){border:1px solid var(--border);border-radius:9px;padding:12px 14px;background:var(--surface-2)}
+    #retry-verification[hidden]{display:none}
+    #checkout-success{max-height:calc(100dvh - 24px);overflow:auto;padding:28px}
+    #checkout-success h2{font:600 28px 'Fraunces',serif;margin-bottom:12px}
+    body:has(#checkout-success[open]){overflow:hidden}
+    .checkout-card{padding:22px 26px}.checkout-card h1{font-size:clamp(26px,5vw,36px)}
+    .checkout-price{font-size:23px;margin:13px 0}.autopay-option{padding:10px 12px;margin:8px 0}
+    .checkout-card .btn-primary{margin-top:13px}#pay-button,#retry-verification{min-height:40px}
+    .back-link{margin-top:12px}
+    @media(max-width:450px){.checkout{padding:12px}.checkout-card{padding:20px}.checkout-price{margin:17px 0}}
   </style>
 </head>
 <body>
@@ -59,13 +84,30 @@
     
 <div id="service-price" class="checkout-price">Loading price...</div>
 
-<label class="autopay-option" for="enable-autopay">
-  <input type="checkbox" id="enable-autopay" disabled>
-  <span class="autopay-copy">
-    <strong>Monthly Autopay</strong>
+<label class="autopay-option">
+  <input type="radio" name="billing" id="manual-billing" checked>
+  <span class="autopay-copy"><strong>One-Time Payment</strong>
+    <small id="manual-summary"></small><small>Pay once. No automatic future charges.</small>
   </span>
 </label>
-<p id="autopay-status" role="status" hidden></p>
+<label class="autopay-option" for="enable-autopay">
+  <input type="radio" name="billing" id="enable-autopay" disabled>
+  <span class="autopay-copy">
+    <strong>Monthly Subscription</strong>
+    <small id="monthly-summary"></small><small>Automatic monthly charges. Turn off future billing from your dashboard.</small>
+  </span>
+</label>
+<label class="autopay-option" id="annual-option" hidden>
+  <input type="radio" name="billing" id="annual-billing" disabled>
+  <span class="autopay-copy"><strong>Annual Access</strong>
+    <small id="annual-summary"></small><small>Pay once. No automatic future charges.</small>
+  </span>
+</label>
+<p id="autopay-status" class="checkout-notice" role="status" hidden></p>
+<label id="consent-label" class="checkout-notice" hidden><input id="recurring-consent" type="checkbox"> I authorize the scheduled monthly charges.</label>
+<p id="checkout-notice" class="checkout-notice" role="status" hidden></p>
+<button id="retry-verification" class="btn-primary" type="button" hidden>Retry verification</button>
+<dialog id="checkout-success" aria-labelledby="checkout-success-title"><h2 id="checkout-success-title">Payment confirmed</h2><p id="checkout-success-copy"></p><a class="btn-primary" href="dashboard.html" autofocus>Return to dashboard</a></dialog>
 
 <button id="pay-button" class="btn-primary" type="button" disabled>
   Continue to payment
@@ -83,6 +125,21 @@
     const params = new URLSearchParams(window.location.search);
     let service = params.get("service") || "";
     let planId = params.get("plan_id");
+    let checkoutCustomer;
+    let selectedManualPlan;
+    const consent = document.getElementById("recurring-consent");
+    const notice = document.getElementById("checkout-notice");
+    const retry = document.getElementById("retry-verification");
+    document.getElementById("checkout-success").addEventListener("close", () => {
+      window.location.assign("dashboard.html");
+    });
+    const money = (amount, currency) => new Intl.NumberFormat("en-IN", {
+      style: "currency", currency, maximumFractionDigits: 2
+    }).format(Number(amount) / 100);
+    function showNotice(message) {
+      notice.hidden = !message;
+      notice.textContent = message;
+    }
     let autopayPlanId = params.get("autopay_plan_id");
     const button = document.getElementById("pay-button");
     const autopayCheckbox = document.getElementById("enable-autopay");
@@ -117,32 +174,64 @@
         const monthlyPlans = plans.filter(
           p => p.product_id === matched.product_id && p.plan_interval === "monthly"
         );
-        const autopayPlan = monthlyPlans.find(p => p.recurring_only)
-          || monthlyPlans.find(p => p.plan_id === autopayPlanId && p.autopay_enabled)
+        const autopayPlan = monthlyPlans.find(p => p.plan_id === autopayPlanId && p.autopay_enabled)
+          || monthlyPlans.find(p => p.recurring_only && p.autopay_enabled)
           || monthlyPlans.find(p => p.autopay_enabled);
 
+        const variants = plans.filter(p => p.product_id === matched.product_id && p.checkout_scope === "test");
+        const oneTime = variants.find(p => p.plan_interval === "monthly") || matched;
+        const annual = variants.find(p => p.plan_interval === "annual");
+        const annualRadio = document.getElementById("annual-billing");
+        const lockManual = params.get("billing") === "manual";
+        annualRadio.disabled = !annual || lockManual || params.get("billing") === "auto";
+        document.getElementById("annual-option").hidden = !annual;
+        if (annual) {
+          document.getElementById("annual-summary").textContent = `${money(annual.amount_paise, annual.currency)} for ${annual.duration_days} days`;
+          if (!lockManual && params.get("billing") === "annual") annualRadio.checked = true;
+        }
+        selectedManualPlan = lockManual ? matched : oneTime;
+        if (lockManual) {
+          document.querySelectorAll(".autopay-option").forEach(option => { option.hidden = true; });
+          document.getElementById("manual-billing").checked = true;
+        }
+        document.getElementById("manual-summary").textContent =
+          `${money(oneTime.amount_paise, oneTime.currency)} for ${oneTime.duration_days} days`;
+        document.getElementById("monthly-summary").textContent = autopayPlan
+          ? `${money(autopayPlan.amount_paise, autopayPlan.currency)} per month for ${autopayPlan.billing_cycles} billing cycles`
+          : "Currently unavailable";
+        document.getElementById("manual-billing").disabled = params.get("billing") === "auto" && Boolean(autopayPlan);
         service = matched.name;
         planId = matched.plan_id;
         autopayPlanId = autopayPlan ? autopayPlan.plan_id : null;
         document.getElementById("service-name").textContent = matched.name;
         const updateDisplayedPrice = () => {
           const useAutopay = Boolean(autopayCheckbox?.checked && autopayPlan);
-          const priceRupees = useAutopay ? autopayPlan.amount_rupees : matched.amount_rupees;
-          const intervalLabel = useAutopay ? "/ month" : "/ one time";
+          selectedManualPlan = lockManual ? matched : annualRadio.checked && annual ? annual : oneTime;
+          planId = selectedManualPlan.plan_id;
+          const selected = useAutopay ? autopayPlan : selectedManualPlan;
+          const intervalLabel = useAutopay ? "/ month" : `for ${selected.duration_days} days · Pay once`;
           document.getElementById("service-price").textContent =
-            `Rs. ${priceRupees} ${intervalLabel}`;
+            `${money(selected.amount_paise, selected.currency)} ${intervalLabel}`;
           const status = document.getElementById("autopay-status");
-          status.hidden = !useAutopay && !autopayCheckbox.disabled;
+          status.hidden = !useAutopay;
           status.textContent = useAutopay
-            ? "Continuing authorizes 12 monthly payments through Razorpay."
-            : "Monthly Autopay is currently unavailable.";
+            ? `Razorpay will confirm the first payment during authorization. Up to ${autopayPlan.billing_cycles} monthly charges may follow the billing schedule.`
+            : "Monthly Auto-Renewal is currently unavailable.";
+          document.getElementById("consent-label").hidden = !useAutopay;
+          if (!useAutopay) consent.checked = false;
         };
         autopayCheckbox.disabled = !autopayPlan || !autopayPlan.autopay_enabled;
         if (autopayCheckbox.disabled) {
           autopayCheckbox.checked = false;
         }
+        if (params.get("billing") === "auto" && !autopayCheckbox.disabled) autopayCheckbox.checked = true;
+        if (params.get("billing") === "manual") autopayCheckbox.disabled = true;
+        if (params.get("billing") === "auto" && autopayCheckbox.disabled) {
+          showNotice("Monthly Auto-Renewal is unavailable for this service.");
+          return;
+        }
         updateDisplayedPrice();
-        autopayCheckbox.addEventListener("change", updateDisplayedPrice);
+        document.querySelectorAll('input[name="billing"]').forEach(input => input.addEventListener("change", updateDisplayedPrice));
         button.disabled = false;
       } catch (error) {
         document.getElementById("service-price").textContent = "Unable to load live price from server.";
@@ -168,9 +257,10 @@
           window.location.href = "index.html";
           return false;
         }
-        return true;
+        checkoutCustomer = authData.user;
+        return Boolean(checkoutCustomer?.email);
       } catch (_) {
-        return true;
+        return false;
       }
     }
 
@@ -179,12 +269,18 @@
     });
 
   button.addEventListener("click", async () => {
+    retry.hidden = true;
+    showNotice("");
+    if (autopayCheckbox.checked && !consent.checked) {
+      showNotice("Confirm that you authorize monthly charges before continuing.");
+      return;
+    }
     button.disabled = true;
     button.firstChild.textContent = "Opening checkout... ";
 
     try {
       // Autopay selected: create a recurring Razorpay subscription
-      if (autopayCheckbox?.checked) {
+      if (params.get("billing") !== "manual" && autopayCheckbox?.checked) {
         if (!autopayPlanId) {
           throw new Error(
             "Autopay plan ID is missing. Please return to services and try again."
@@ -206,7 +302,9 @@
         const result = await response.json();
 
         if (!response.ok) {
-          throw new Error(result.detail || "Unable to start Autopay.");
+          const error = new Error(result.detail || "Unable to start Autopay.");
+          error.pendingConflict = response.status === 409 && /pending|existing|earlier/i.test(error.message);
+          throw error;
         }
 
         if (!result.success || (!result.subscription_id && !result.short_url)) {
@@ -216,9 +314,11 @@
         if (result.key_id && result.subscription_id && typeof Razorpay === "function") {
           const razorpay = new Razorpay({
             key: result.key_id,
+            prefill: { email: checkoutCustomer.email, name: checkoutCustomer.full_name || undefined },
+            readonly: { email: true },
             subscription_id: result.subscription_id,
             name: "Beevolve",
-            description: `${service} (Monthly Autopay)`,
+            description: `${service} (Monthly Auto-Renewal)`,
             handler: verifySubscription,
             modal: {
               ondismiss: function () {
@@ -242,18 +342,25 @@
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ service, plan_id: planId })
+          body: JSON.stringify({ service, plan_id: planId, expected_amount: selectedManualPlan.amount_paise, expected_currency: selectedManualPlan.currency })
         }
       );
 
       const order = await response.json();
 
       if (!response.ok) {
-        throw new Error(order.detail || "Unable to create payment order.");
+        const error = new Error(order.detail || "Unable to create payment order.");
+        error.pendingConflict = response.status === 409 && /pending|existing|earlier/i.test(error.message);
+        throw error;
       }
 
+      if (order.amount !== selectedManualPlan.amount_paise || order.currency !== selectedManualPlan.currency) {
+        throw new Error("The checkout price changed. Reload to review the current amount.");
+      }
       const razorpay = new Razorpay({
         key: order.key_id,
+        prefill: { email: checkoutCustomer.email, name: checkoutCustomer.full_name || undefined },
+        readonly: { email: true },
         amount: order.amount,
         currency: order.currency,
         name: "Beevolve",
@@ -271,8 +378,14 @@
       razorpay.open();
 
     } catch (error) {
-      alert(error.message || "Unable to start payment.");
-      button.disabled = false;
+      showNotice(error.message || "Unable to start payment.");
+      if (error.pendingConflict) {
+        const link = document.createElement("a");
+        link.href = `dashboard.html?manage=${encodeURIComponent(selectedManualPlan.product_id)}&action=history`;
+        link.textContent = "Review pending checkout";
+        notice.append(" ", link);
+      }
+      button.disabled = Boolean(error.pendingConflict);
       button.firstChild.textContent = "Continue to payment ";
     }
   });
@@ -287,6 +400,13 @@
     }
 
     async function verifyCheckoutEndpoint(endpoint, payment, fallbackError) {
+      if (!payment?.razorpay_payment_id || !payment.razorpay_signature ||
+          !(payment.razorpay_order_id || payment.razorpay_subscription_id)) {
+        showNotice("Razorpay did not return payment confirmation. Check your dashboard before trying again.");
+        return;
+      }
+      retry.hidden = true;
+      button.disabled = true;
       try {
         const response = await fetch(`${API_BASE}${endpoint}`, {
           method: "POST",
@@ -296,19 +416,34 @@
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(result.detail || result.message || fallbackError);
+          const error = new Error(result.detail || result.message || fallbackError);
+          error.retryable = response.status >= 500 || response.status === 429;
+          throw error;
         }
-        alert(result.message || "Payment processed.");
         if (result.success) {
-          window.location.href = "dashboard.html";
+          retry.hidden = true;
+          const summary = [service];
+          if (endpoint.includes("/payments/")) {
+            summary.push(`Paid ${money(result.amount ?? selectedManualPlan.amount_paise, result.currency ?? selectedManualPlan.currency)}`);
+          }
+          if (result.expires_at) summary.push(`Access valid until ${new Date(result.expires_at).toLocaleDateString("en-IN")}`);
+          document.getElementById("checkout-success-copy").textContent = summary.join(" · ");
+          document.getElementById("checkout-success").showModal();
+          return;
+        }
+        showNotice(result.message || "Payment confirmation is pending.");
+        if (result.pending) {
+          retry.hidden = false;
+          retry.onclick = () => verifyCheckoutEndpoint(endpoint, payment, fallbackError);
           return;
         }
         button.disabled = false;
         button.firstChild.textContent = "Continue to payment ";
       } catch (err) {
-        alert(err.message || fallbackError);
-        button.disabled = false;
-        button.firstChild.textContent = "Continue to payment ";
+        const retryable = err.retryable !== false;
+        showNotice((err.message || fallbackError) + (retryable ? " Retry verification checks the existing payment and does not start another charge." : ""));
+        retry.hidden = !retryable;
+        retry.onclick = retryable ? () => verifyCheckoutEndpoint(endpoint, payment, fallbackError) : null;
       }
     }
   </script>

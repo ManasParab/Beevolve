@@ -69,7 +69,7 @@ class TestZohoInvoicing(TestCase):
         with self.assertRaises(ZohoReview):
             zoho.execute({**job, "step": "email"}, "token")
         invoice.update(status="paid", balance=0, invoice_number="INV-TEST")
-        zoho.execute({**job, "step": "email"}, "token")
+        self.assertEqual(zoho.execute({**job, "step": "email"}, "token"), "INV-TEST")
         email = zoho.request.call_args.kwargs["json"]
         self.assertEqual(email["to_mail_ids"], [zoho.recipient])
         self.assertEqual(zoho.request.call_args.kwargs["params"], {"send_attachment": "true"})

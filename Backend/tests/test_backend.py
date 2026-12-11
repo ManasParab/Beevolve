@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import uuid
 
 from fastapi import HTTPException, Response
@@ -433,6 +433,8 @@ class FakeCursor:
         if "SELECT pl.id AS plan_id" in q and "FROM public.mst_plan pl JOIN public.mst_product pr" in q:
             for pl in self.store.plans.values():
                 pr = self.store.products[pl["product_id"]]
+                if pr["slug"] == "beevolve-premium" and "pr.slug <>" in q:
+                    continue
                 if pl["status"] == "active" and pr["status"] == "active" and pr["is_active"]:
                     self._many.append({
                         "plan_id": pl["id"],
@@ -466,11 +468,11 @@ class FakeCursor:
             return
 
         if "FROM public.mst_plan pl JOIN public.mst_product pr" in q and "pl.id = %s" in q:
-            pl = self.store.plans.get(str(params[0]))
+            pl = self.store.plans.get(str(params[1]))
             if pl:
                 pr = self.store.products[pl["product_id"]]
                 if (
-                    pr["name"].lower() == str(params[1]).lower()
+                    pr["name"].lower() == str(params[2]).lower()
                     and pl["status"] == "active"
                     and pr["status"] == "active"
                     and pr["is_active"]
@@ -479,7 +481,7 @@ class FakeCursor:
             return
 
         if "FROM public.mst_plan pl JOIN public.mst_product pr" in q and "LOWER(pr.name) = LOWER(%s)" in q:
-            target = params[0].lower()
+            target = params[-1].lower()
             for pl in self.store.plans.values():
                 pr = self.store.products[pl["product_id"]]
                 if pr["name"].lower() == target and pl["status"] == "active":
@@ -505,6 +507,11 @@ class FakeCursor:
             return
 
         # Orders / Order Items
+        if q == "SELECT product_id FROM public.mst_plan WHERE id = %s":
+            self._one = self.store.plans.get(str(params[0]))
+            return
+        if q.startswith(("SELECT 1 FROM public.subscriptions WHERE user_id", "SELECT o.provider_order_id, i.plan_id, o.amount, o.currency, o.coupon_id")):
+            return
         if "pg_advisory_xact_lock" in q or "SELECT DISTINCT o.id, o.order_status, o.checkout_razorpay_mode" in q:
             return
 
@@ -513,8 +520,8 @@ class FakeCursor:
             return
 
         if "INSERT INTO public.orders" in q:
-            if len(params) == 6:
-                oid, uid, cid, poid, amt, cur = params
+            if "coupon_id" in q:
+                oid, uid, cid, poid, amt, cur, _checkout_mode = params
                 mode = None
             else:
                 oid, uid, amt, cur, _checkout_mode = params
@@ -591,6 +598,18 @@ class FakeCursor:
                 for s in self.store.subscriptions.values()
                 if s["user_id"] == uid and s["product_id"] == pid and s["subscription_status"] == "active"
             ]
+            return
+
+        if "LEFT JOIN public.subscriptions s ON s.order_id = o.id" in q and "FOR UPDATE OF o" in q:
+            self._one = {"currency": "INR", "checkout_razorpay_mode": "test",
+                         "checkout_subscription_id": "sub_test_webhook", "provider_subscription_id": None}
+            return
+        if "SELECT 1 FROM public.subscription_payments WHERE provider_payment_id" in q:
+            self._many = []
+            return
+
+        if q.startswith("SELECT MAX(expires_at) AS expires_at"):
+            self._one = {"expires_at": None}
             return
 
         # PG Business functions & webhooks
@@ -1017,12 +1036,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         )
         self.assertEqual(toolkit_catalog_plan["plan_interval"], "annual")
         self.assertFalse(toolkit_catalog_plan["autopay_enabled"])
-        premium_catalog_plan = next(
-            plan for plan in catalog["plans"] if plan["slug"] == "beevolve-premium"
-        )
-        self.assertEqual(premium_catalog_plan["plan_interval"], "monthly")
-        self.assertEqual(premium_catalog_plan["amount_paise"], 100)
-        self.assertFalse(premium_catalog_plan["autopay_enabled"])
+        self.assertNotIn("beevolve-premium", {plan["slug"] for plan in catalog["plans"]})
 
         # Create Razorpay order with SAVE20 coupon (100 -> 80)
         with patch.object(payment_routes, "client") as mock_rzp:
@@ -1039,6 +1053,8 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
             self.assertEqual(order_resp["amount"], 80)
 
             mock_rzp.payment.fetch.return_value = {
+                "id": "pay_rzp_1",
+                "currency": "INR",
                 "order_id": "order_rzp_1",
                 "amount": 80,
                 "status": "captured",
@@ -1070,11 +1086,18 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         self.assertEqual(updated_catalog["plans"][0]["amount_rupees"], 2.5)
 
         # Webhook dispatch handles autopay NoDataFound & subscription.cancelled cleanly
-        webhook_routes.dispatch_event(
-            self.conn,
-            "payment.captured",
-            {"payload": {"payment": {"entity": {"order_id": "order_autopay_missing", "id": "pay_auto_1", "amount": 49900, "status": "captured"}}}},
-        )
+        capture = {"order_id": "order_autopay_missing", "id": "pay_auto_1",
+                   "amount": 49900, "currency": "INR", "status": "captured"}
+        with patch.object(webhook_routes, "_capture_client") as provider:
+            provider.return_value.payment.fetch.return_value = capture
+            cursor = MagicMock()
+            cursor.fetchone.return_value = None
+            conn = MagicMock()
+            conn.cursor.return_value.__enter__.return_value = cursor
+            webhook_routes.dispatch_event(conn, "payment.captured", {
+                "payload": {"payment": {"entity": capture}},
+            })
+            self.assertEqual(cursor.execute.call_count, 1)
         webhook_routes.dispatch_event(
             self.conn,
             "subscription.cancelled",
@@ -1211,10 +1234,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         mock_rzp.plan.fetch.assert_called_once_with("plan_test_premium")
         self.assertEqual(len(self.store.orders), order_count + 1)
         updated_catalog = sub_routes.list_active_plans(conn=self.conn)
-        premium_catalog_plan = next(
-            plan for plan in updated_catalog["plans"] if plan["slug"] == "beevolve-premium"
-        )
-        self.assertTrue(premium_catalog_plan["autopay_enabled"])
+        self.assertNotIn("beevolve-premium", {plan["slug"] for plan in updated_catalog["plans"]})
 
         # The provider Plan amount and selected Test account must match.
         order_count = len(self.store.orders)
@@ -1301,6 +1321,8 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                         "id": "pay_test_webhook",
                         "status": "captured",
                         "order_id": "order_test_webhook",
+                        "currency": "INR",
+                        "subscription_id": "sub_test_webhook",
                         "amount": 100,
                         "created_at": 1_700_000_000,
                         "method": "emandate",
@@ -1330,7 +1352,12 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
             raw_body,
             {"X-Razorpay-Signature": signature, "X-Razorpay-Event-Id": event_id},
         )
-        with patch.object(webhook_routes, "open_connection", return_value=self.conn):
+        with (
+            patch.object(webhook_routes, "open_connection", return_value=self.conn),
+            patch.object(webhook_routes, "_capture_client") as provider,
+            patch.object(webhook_routes, "_verify_recurring_capture", return_value=payload["payload"]["subscription"]["entity"]),
+        ):
+            provider.return_value.payment.fetch.return_value = payload["payload"]["payment"]["entity"]
             result = asyncio.run(webhook_routes.razorpay_webhook(valid_request))
 
         self.assertEqual(result, {"status": "processed"})

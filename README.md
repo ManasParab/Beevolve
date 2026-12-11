@@ -87,6 +87,25 @@ database, back it up and run only the applicable additive migrations below.
 `beevolve_autopay_test`. The older Premium-only seed `05` is optional for the
 legacy ₹1 monthly fixture. Use the provisioning command below for new plans.
 
+For the subscription dashboard, apply the following after the prerequisites
+above. Back up the target database and use `psql -v ON_ERROR_STOP=1 -f <file>`
+or run each file in pgAdmin in this order:
+
+1. `database/09_zoho_invoice_outbox.sql`
+2. `database/10_zoho_customer_contacts.sql`
+3. `Backend/migrations/11_autopay_expires_at.sql` and
+   `Backend/migrations/12_ai_credits_tracking.sql` if not already applied (follow the
+   actual filenames in that directory).
+4. `Backend/migrations/13_paid_access_lifecycle.sql`
+5. `Backend/migrations/14_invoice_number.sql`
+6. `Backend/migrations/15_test_manual_plan_variants.sql` for local Test pricing.
+7. `Backend/migrations/16_subscription_notifications.sql`
+
+Migration 15 adds a scoped catalog column and local Test plan rows. Skip it on
+production databases. The checkout queries support databases without that
+column and exclude Test-scoped rows when using Live credentials. Migration 14
+does not create invoices or backfill historical invoice numbers.
+
 ### 2. Configure and start Test Mode
 
 Use the [backend setup above](#backend) to install dependencies and configure
@@ -289,3 +308,20 @@ Use the same URLs when deploying, replacing the local origin with the production
 ## Important
 
 Do not commit `Backend/.env` to Git. The existing `.gitignore` excludes it.
+
+
+### Local Test subscription reminders
+
+After migration 16, set `BEEVOLVE_REMINDERS_SINCE` to a timezone-aware ISO
+timestamp representing the start of the test run, then run
+`python -m subscription_reminders` from `Backend`. The worker only starts in
+development with Razorpay Test credentials. To deliver scheduled reminder email,
+set `BEEVOLVE_REMINDER_EMAIL_USER_ID` to the UUID of a dedicated Test user and
+use the existing SMTP settings and controlled `ZOHO_TEST_EMAIL_RECIPIENT`.
+Leave the user ID blank to disable scheduled email. Use a dedicated Test
+database and do not import demo users or notification records into production.
+
+Zoho invoicing remains off by default and the current worker is Test-only.
+Genuine Razorpay webhook delivery, initial recurring capture and automatic
+renewal still require end-to-end acceptance. Lifecycle-triggered payment
+failure, renewal and cancellation notices are not yet wired up.

@@ -20,6 +20,32 @@ class TestSubscriptionLinkage(TestCase):
                     })
                 self.assertEqual(conn.mock_calls, [])
 
+    @patch.object(webhooks, "_capture_client")
+    def test_capture_rejects_provider_status_amount_currency_and_order_mismatches(self, provider):
+        event = {"id": "pay_example", "order_id": "order_example", "status": "captured",
+                 "amount": 100, "currency": "INR"}
+        for field, value in (("status", "authorized"), ("amount", 101),
+                             ("currency", "USD"), ("order_id", "order_other")):
+            with self.subTest(field=field):
+                provider.return_value.payment.fetch.return_value = {**event, field: value}
+                conn = MagicMock()
+                with self.assertRaisesRegex(RuntimeError, "did not match"):
+                    webhooks.dispatch_event(conn, "payment.captured", {
+                        "payload": {"payment": {"entity": event}},
+                    })
+                conn.cursor.assert_not_called()
+
+    def test_recurring_capture_rejects_invoice_for_another_payment(self):
+        client = MagicMock()
+        client.subscription.fetch.return_value = {"id": "sub_example", "notes": {"order_id": "local"}}
+        client.invoice.fetch.return_value = {
+            "id": "inv_example", "subscription_id": "sub_example", "payment_id": "pay_other",
+        }
+        with self.assertRaisesRegex(RuntimeError, "invoice does not match"):
+            webhooks._verify_recurring_capture(client, {
+                "id": "pay_example", "invoice_id": "inv_example",
+            }, "sub_example", "local")
+
     @patch.object(subscriptions, "client")
     def test_zero_emandate_is_pending_without_writing_access(self, client):
         order_id = str(uuid4())
@@ -46,7 +72,7 @@ class TestSubscriptionLinkage(TestCase):
             result = subscriptions.verify_subscription(data, user_id="owner", conn=conn)
         self.assertTrue(result["pending"])
         self.assertFalse(result["success"])
-        self.assertEqual(result["message"], "Mandate authorized. Your first ₹10 payment is not confirmed yet.")
+        self.assertEqual(result["message"], "Mandate authorized. Your first \u20b910 payment is not confirmed yet.")
         client.utility.verify_subscription_payment_signature.assert_called_once_with(data.model_dump())
         self.assertEqual(cursor.execute.call_args.args[1], (order_id, "owner"))
         self.assertEqual(cursor.execute.call_count, 1)
