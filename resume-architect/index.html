@@ -1278,8 +1278,7 @@
               </div>
             </div>
 
-            <!-- OpenRouter API Key -->
-            <!-- Engine Model Selector (Multi-Model Support) -->
+            <!-- Direct Google Gemini API Model Selector -->
             <div class="space-y-1.5 pt-1">
               <label class="text-[11px] text-zinc-300 font-medium flex items-center justify-between">
                 <span class="flex items-center gap-1.5">
@@ -1288,34 +1287,18 @@
                   </svg>
                   <span>AI Inference Engine</span>
                 </span>
-                <span id="modelTierBadge" class="text-[9.5px] px-1.5 py-0.5 rounded bg-brand-500/10 text-brand-400 border border-brand-500/20 font-mono">Primary Default</span>
+                <span id="modelTierBadge" class="text-[9.5px] px-1.5 py-0.5 rounded bg-brand-500/10 text-brand-400 border border-brand-500/20 font-mono">Gemini Direct</span>
               </label>
-              <select id="openrouterModel"
+              <select id="geminiModel"
                 class="w-full bg-zinc-950 border border-zinc-700/80 hover:border-brand-500/50 rounded-lg px-2.5 py-2 text-xs text-zinc-200 focus:outline-none focus:border-brand-500 transition cursor-pointer">
-                <optgroup label="Recommended (Auto-Routed)">
-                  <option value="openrouter/free" selected>OpenRouter: Auto Free Router (Recommended)</option>
-                </optgroup>
-                <optgroup label="Google">
-                  <option value="google/gemini-2.5-flash-lite">Google: Gemini 2.5 Flash Lite</option>
-                  <option value="google/gemma-4-31b-it:free">Google: Gemma 4 31B (Free Tier • 262k Context)</option>
-                </optgroup>
-                <optgroup label="Particle AI (Free Tier)">
-                  <option value="particle-ai/particle-1:free">Particle AI: Particle-1 (Free • 1M Context)</option>
-                </optgroup>
-                <optgroup label="Baidu (Free Tier)">
-                  <option value="baidu/ernie-5.5-flash-preview:free">Baidu: ERNIE 5.5 Flash (Free • 1M Context)</option>
-                </optgroup>
-                <optgroup label="NVIDIA (Free Tier)">
-                  <option value="nvidia/nemotron-3.5-lightning:free">NVIDIA: Nemotron 3.5 Lightning (Free • 1M Context)</option>
-                </optgroup>
-                <optgroup label="High-Performance Open Models">
-                  <option value="deepseek/deepseek-chat">DeepSeek: DeepSeek-V3 Chat</option>
-                  <option value="meta-llama/llama-3.3-70b-instruct">Meta: LLaMA 3.3 70B Instruct</option>
+                <optgroup label="Google Gemini (Direct API)">
+                  <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash Lite (Fast &amp; Recommended)</option>
+                  <option value="gemini-3.5-flash">Gemini 3.5 Flash (Deep Reasoning)</option>
                 </optgroup>
               </select>
               <div class="text-[9.5px] text-zinc-500 flex items-center justify-between px-0.5 pt-0.5">
-                <span>Select LLM engine for live parsing & audit</span>
-                <span class="text-zinc-400 font-mono text-[9px]">OpenRouter API</span>
+                <span>Select Gemini model for live parsing &amp; audit</span>
+                <span class="text-zinc-400 font-mono text-[9px]">Google Gemini API</span>
               </div>
             </div>
 
@@ -1505,9 +1488,9 @@
         </div>
 
         <!-- TOP COMPACT BAR -->
-        <div class="shrink-0 border-b border-zinc-800 bg-zinc-950 flex flex-col relative z-20 shadow-sm">
+        <div class="shrink-0 border-b border-zinc-800 bg-zinc-950 flex flex-col relative z-30 shadow-sm">
            
-           <div class="flex items-center justify-between px-4 py-3">
+           <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
               <div class="flex items-center gap-4">
                  <div class="flex items-center gap-2">
                     <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -1524,13 +1507,70 @@
                  </div>
               </div>
 
-              <!-- Keyword Assistant Dropdown Trigger -->
-              <div class="relative">
-                 <button type="button" id="btnToggleKeywordPanel" class="flex items-center gap-2 px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700 hover:border-brand-500/50 text-xs font-semibold rounded-lg shadow-sm transition">
+              <!-- Floating Audit HUD Triggers (Zero Canvas Squeeze) -->
+              <div id="auditHudTriggers" class="flex flex-wrap items-center gap-2">
+                <!-- Strengths & Gaps Drawer Trigger -->
+                <div class="relative">
+                  <button type="button" id="btnToggleInsightsPanel" class="flex items-center gap-2 px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700 hover:border-emerald-500/50 text-xs font-semibold rounded-lg shadow-sm transition">
+                    <svg id="insightsChevron" class="w-3.5 h-3.5 text-zinc-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+                    <span>Insights</span>
+                    <span class="flex items-center gap-1 font-mono text-[10px]">
+                      <span id="insightsStrengthCount" class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">0+</span>
+                      <span id="insightsGapCount" class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30">0!</span>
+                    </span>
+                  </button>
+
+                  <!-- Floating Strengths & Gaps Drawer -->
+                  <div id="strengthsGapsRibbon" class="hidden absolute top-full right-0 mt-3 w-[min(720px,90vw)] max-h-[65vh] overflow-y-auto bg-zinc-950 border border-zinc-700 rounded-xl shadow-2xl z-50 custom-scrollbar origin-top-right">
+                    <div class="p-3.5 bg-zinc-900/95 border-b border-zinc-800 flex items-center justify-between sticky top-0 backdrop-blur-md z-10">
+                      <span class="text-xs font-bold uppercase tracking-wider text-zinc-200">Executive Audit Insights</span>
+                      <button type="button" onclick="closeAllAuditDrawers()" class="text-[11px] text-zinc-400 hover:text-zinc-100 px-2 py-0.5 rounded hover:bg-zinc-800">Close</button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-zinc-800">
+                      <div class="p-4 bg-emerald-500/5">
+                        <h3 class="text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-2.5 flex items-center gap-1.5">
+                          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Confirmed Strengths
+                        </h3>
+                        <ul id="resStrengthsList" class="space-y-2 text-xs text-zinc-300 leading-relaxed"></ul>
+                      </div>
+                      <div class="p-4 bg-rose-500/5">
+                        <h3 class="text-[10px] font-bold uppercase tracking-wider text-rose-400 mb-2.5 flex items-center gap-1.5">
+                          <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Critical ATS Gaps
+                        </h3>
+                        <ul id="resGapsList" class="space-y-2 text-xs text-zinc-300 leading-relaxed"></ul>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Mismatched Content Drawer Trigger -->
+                <div class="relative">
+                  <button type="button" id="btnToggleMismatchedPanel" class="hidden flex items-center gap-2 px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-semibold rounded-lg shadow-sm transition">
+                    <svg id="mismatchedChevron" class="w-3.5 h-3.5 text-amber-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+                    <span>Mismatched</span>
+                    <span id="mismatchedCountBadge" class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 font-mono text-[10px]">0</span>
+                  </button>
+
+                  <!-- Floating Mismatched Content Review Drawer -->
+                  <div id="mismatchedReviewPanel" class="hidden absolute top-full right-0 mt-3 w-[min(640px,90vw)] max-h-[65vh] overflow-y-auto bg-zinc-950 border border-amber-500/40 rounded-xl shadow-2xl z-50 custom-scrollbar origin-top-right">
+                    <div class="p-3.5 bg-zinc-900/95 border-b border-zinc-800 flex items-center justify-between sticky top-0 backdrop-blur-md z-10">
+                      <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                        <h3 class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Mismatched Content Review — Choose What to Do</h3>
+                      </div>
+                      <button type="button" onclick="closeAllAuditDrawers()" class="text-[10px] text-zinc-400 hover:text-zinc-200 px-2 py-0.5 rounded hover:bg-zinc-800">Close</button>
+                    </div>
+                    <div id="mismatchedItemsList" class="p-4 space-y-2.5"></div>
+                  </div>
+                </div>
+
+                <!-- Keyword Assistant Dropdown Trigger -->
+                <div class="relative">
+                  <button type="button" id="btnToggleKeywordPanel" class="flex items-center gap-2 px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700 hover:border-brand-500/50 text-xs font-semibold rounded-lg shadow-sm transition">
                     <svg id="keywordChevron" class="w-3.5 h-3.5 text-zinc-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
                     <span>ATS Keywords Assistant</span>
                     <span id="keywordSummaryBadge" class="ml-1 px-1.5 py-0.5 bg-brand-500/15 text-brand-400 border border-brand-500/30 rounded font-mono text-[10px]">0 / 0</span>
-                 </button>
+                  </button>
 
                  <!-- Popover Dropdown Panel -->
                  <div id="keywordAnalysisContainer" class="hidden absolute top-full right-0 mt-3 w-[450px] max-h-[60vh] overflow-y-auto bg-zinc-950 border border-zinc-700 rounded-xl shadow-2xl flex flex-col z-50 custom-scrollbar origin-top-right">
@@ -1563,33 +1603,7 @@
               </div>
            </div>
 
-           <!-- Strengths & Gaps Ribbon (shown after diagnosis) -->
-           <div id="strengthsGapsRibbon" class="grid grid-cols-2 divide-x divide-zinc-800 border-t border-zinc-800 max-h-36 overflow-y-auto custom-scrollbar">
-              <div class="p-3 sm:p-4 bg-emerald-500/5 hover:bg-emerald-500/10 transition">
-                 <h3 class="text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-2 flex items-center gap-1.5">
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Confirmed Strengths
-                 </h3>
-                 <ul id="resStrengthsList" class="space-y-1.5 text-xs text-zinc-300"></ul>
               </div>
-              <div class="p-3 sm:p-4 bg-rose-500/5 hover:bg-rose-500/10 transition">
-                 <h3 class="text-[10px] font-bold uppercase tracking-wider text-rose-400 mb-2 flex items-center gap-1.5">
-                    <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Critical ATS Gaps
-                 </h3>
-                 <ul id="resGapsList" class="space-y-1.5 text-xs text-zinc-300"></ul>
-              </div>
-           </div>
-        </div>
-
-        <!-- Mismatched / Less-Relevant Content Review Panel (User Decides: Keep | Reword | Remove) -->
-        <div id="mismatchedReviewPanel" class="hidden shrink-0 border-b border-amber-500/30 bg-amber-500/5 px-4 py-3 max-h-48 overflow-y-auto custom-scrollbar">
-          <div class="flex items-center justify-between mb-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-              <h3 class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Mismatched Content Review — Choose What to Do</h3>
-            </div>
-            <button type="button" onclick="el('mismatchedReviewPanel').classList.add('hidden')" class="text-[10px] text-zinc-400 hover:text-zinc-200">Dismiss All</button>
-          </div>
-          <div id="mismatchedItemsList" class="space-y-2"></div>
         </div>
 
         <!-- Unified Center Workspace with Segmented Toggle (Paper Preview | New Resume | Original Resume) -->
@@ -3622,18 +3636,58 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       }
     }
 
-    // Toggle Keyword Panel Collapse
-    let isKeywordPanelOpen = false;
-      el('btnToggleKeywordPanel').onclick = () => {
-        isKeywordPanelOpen = !isKeywordPanelOpen;
-        if (isKeywordPanelOpen) {
-          el('keywordAnalysisContainer').classList.remove('hidden');
-          if (el('keywordChevron')) el('keywordChevron').classList.add('rotate-180');
-        } else {
-          el('keywordAnalysisContainer').classList.add('hidden');
-          if (el('keywordChevron')) el('keywordChevron').classList.remove('rotate-180');
-        }
+    // Floating Audit HUD Drawers (Zero Canvas Squeeze)
+    function closeAllAuditDrawers() {
+      [
+        ['keywordAnalysisContainer', 'keywordChevron'],
+        ['strengthsGapsRibbon', 'insightsChevron'],
+        ['mismatchedReviewPanel', 'mismatchedChevron'],
+      ].forEach(([panelId, chevId]) => {
+        if (el(panelId)) el(panelId).classList.add('hidden');
+        if (el(chevId)) el(chevId).classList.remove('rotate-180');
+      });
+    }
+    window.closeAllAuditDrawers = closeAllAuditDrawers;
+
+    function toggleAuditDrawer(panelId, chevId) {
+      const panel = el(panelId);
+      if (!panel) return;
+      const shouldOpen = panel.classList.contains('hidden');
+      closeAllAuditDrawers();
+      if (shouldOpen) {
+        panel.classList.remove('hidden');
+        if (el(chevId)) el(chevId).classList.add('rotate-180');
+      }
+    }
+
+    if (el('btnToggleKeywordPanel')) {
+      el('btnToggleKeywordPanel').onclick = (e) => {
+        e.stopPropagation();
+        toggleAuditDrawer('keywordAnalysisContainer', 'keywordChevron');
       };
+    }
+    if (el('btnToggleInsightsPanel')) {
+      el('btnToggleInsightsPanel').onclick = (e) => {
+        e.stopPropagation();
+        toggleAuditDrawer('strengthsGapsRibbon', 'insightsChevron');
+      };
+    }
+    if (el('btnToggleMismatchedPanel')) {
+      el('btnToggleMismatchedPanel').onclick = (e) => {
+        e.stopPropagation();
+        toggleAuditDrawer('mismatchedReviewPanel', 'mismatchedChevron');
+      };
+    }
+
+    document.addEventListener('click', (e) => {
+      const hud = el('auditHudTriggers');
+      if (hud && !hud.contains(e.target)) {
+        closeAllAuditDrawers();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeAllAuditDrawers();
+    });
 // Insert text directly into editable resume canvas
     function insertTextIntoCanvas(textToInsert) {
       const editor = el('resumeCanvasEditor');
@@ -3722,13 +3776,18 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       el('resSummary').textContent = data.summary || "Analysis and ATS benchmarking complete.";
       el('resScore').textContent = data.score || 0;
 
-      el('resStrengthsList').innerHTML = (data.strengths || []).map(s =>
+      const strengthsArr = data.strengths || [];
+      const gapsArr = data.gaps || [];
+      el('resStrengthsList').innerHTML = strengthsArr.map(s =>
         `<li class="flex items-start gap-1.5"><span class="text-emerald-400 font-bold">&bull;</span> <span>${escapeHtml(s)}</span></li>`
       ).join('');
 
-      el('resGapsList').innerHTML = (data.gaps || []).map(g =>
+      el('resGapsList').innerHTML = gapsArr.map(g =>
         `<li class="flex items-start gap-1.5"><span class="text-rose-400 font-bold">&bull;</span> <span>${escapeHtml(g)}</span></li>`
       ).join('');
+
+      if (el('insightsStrengthCount')) el('insightsStrengthCount').textContent = `${strengthsArr.length}+`;
+      if (el('insightsGapCount')) el('insightsGapCount').textContent = `${gapsArr.length}!`;
 
       if (data.rewrittenStructuredResume && typeof data.rewrittenStructuredResume === 'object') {
         window.activeStructuredResume = data.rewrittenStructuredResume;
@@ -3741,7 +3800,7 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       el('originalTextViewer').textContent = origText || "No original text provided.";
       el('resumeCanvasEditor').innerHTML = generateDiff(origText, safeRewritten);
 
-      if (el('strengthsGapsRibbon')) el('strengthsGapsRibbon').classList.remove('hidden');
+      closeAllAuditDrawers();
 
       el('resumeCanvasEditor').oninput = () => {
         updateKeywordEvaluation();
@@ -3757,13 +3816,17 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
     function renderMismatchedReview(items) {
       const panel = el('mismatchedReviewPanel');
       const list = el('mismatchedItemsList');
+      const btn = el('btnToggleMismatchedPanel');
+      const badge = el('mismatchedCountBadge');
       if (!panel || !list) return;
       if (!Array.isArray(items) || items.length === 0) {
         panel.classList.add('hidden');
+        if (btn) btn.classList.add('hidden');
         list.innerHTML = '';
         return;
       }
-      panel.classList.remove('hidden');
+      if (btn) btn.classList.remove('hidden');
+      if (badge) badge.textContent = String(items.length);
       list.innerHTML = items.map((item, idx) => {
         const sec = escapeHtml(item.section || 'Resume');
         const title = escapeHtml(item.itemTitle || 'Untitled Item');
@@ -3851,8 +3914,11 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       }
 
       const list = el('mismatchedItemsList');
-      if (list && list.children.length === 0 && el('mismatchedReviewPanel')) {
-        el('mismatchedReviewPanel').classList.add('hidden');
+      if (list && list.children.length === 0) {
+        if (el('mismatchedReviewPanel')) el('mismatchedReviewPanel').classList.add('hidden');
+        if (el('btnToggleMismatchedPanel')) el('btnToggleMismatchedPanel').classList.add('hidden');
+      } else if (list && el('mismatchedCountBadge')) {
+        el('mismatchedCountBadge').textContent = String(list.children.length);
       }
     }
     window.handleMismatchAction = handleMismatchAction;
@@ -4720,7 +4786,7 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       try {
         if (el('loadingText')) el('loadingText').textContent = "Running AI Named Entity Disambiguation...";
         if (el('loadingOverlay')) el('loadingOverlay').classList.remove('hidden');
-        const model = el('openrouterModel') ? el('openrouterModel').value : "";
+        const model = el('geminiModel') ? el('geminiModel').value : "gemini-3.5-flash-lite";
         const res = await beevolveFetch('/api/extract-resume', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -6184,7 +6250,7 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
     }
 
     // ==========================================
-    // Direct AI Engine (OpenRouter API)
+    // Direct AI Engine (Google Gemini API)
     // ==========================================
     
 
@@ -6262,7 +6328,7 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       if (true) { // Production Server Mode
         try {
           const payload = {
-            model: el('openrouterModel').value,
+            model: el('geminiModel') ? el('geminiModel').value : 'gemini-3.5-flash-lite',
             mode: selectedMode,
             jobDescription: jd,
             skills: skillsList,
@@ -7982,30 +8048,29 @@ B.S. in Computer Science | University of California, Berkeley | 2014 - 2018`
       renderAllFormSections();
       switchAppView('choice');
 
-      // Initialize Engine Model Selector
-      const modelSelect = el('openrouterModel');
+      // Initialize Engine Model Selector (Google Gemini Direct)
+      const modelSelect = el('geminiModel');
       if (modelSelect) {
         const updateBadge = () => {
           const val = modelSelect.value;
           const badge = el('modelTierBadge');
           if (badge) {
-            if (val === 'google/gemini-2.5-flash') {
-              badge.textContent = "Primary Default";
+            if (val === 'gemini-3.5-flash-lite') {
+              badge.textContent = "Recommended";
               badge.className = "text-[9.5px] px-1.5 py-0.5 rounded bg-brand-500/10 text-brand-400 border border-brand-500/20 font-mono";
-            } else if (val.includes(':free')) {
-              badge.textContent = "Free Tier";
-              badge.className = "text-[9.5px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono";
             } else {
-              badge.textContent = "Open Model";
-              badge.className = "text-[9.5px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/20 font-mono";
+              badge.textContent = "Deep Reasoning";
+              badge.className = "text-[9.5px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono";
             }
           }
           localStorage.setItem('selectedAIEngineModel', val);
         };
 
         const saved = localStorage.getItem('selectedAIEngineModel');
-        if (saved) {
+        if (saved && Array.from(modelSelect.options).some(o => o.value === saved)) {
           modelSelect.value = saved;
+        } else {
+          modelSelect.value = 'gemini-3.5-flash-lite';
         }
         updateBadge();
 

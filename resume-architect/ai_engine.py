@@ -937,12 +937,13 @@ def deterministic_extract_structured_resume(raw_text: str) -> dict:
     })
 
 
-async def extract_structured_resume(raw_text, file_name="", server_api_key=None, model=None):
-    api_key = server_api_key or os.environ.get('OPENROUTER_API_KEY')
+async def extract_structured_resume(raw_text, file_name="", server_api_key=None, model=None, return_meta=False):
+    api_key = server_api_key or os.environ.get('GEMINI_API_KEY')
     if not api_key:
-        return deterministic_extract_structured_resume(raw_text)
+        det = deterministic_extract_structured_resume(raw_text)
+        return (det, False) if return_meta else det
 
-    model = model or os.environ.get('OPENROUTER_MODEL') or 'openrouter/free'
+    model = model or os.environ.get('GEMINI_MODEL') or 'gemini-3.5-flash-lite'
 
     user_prompt = f"Extract the following resume text into canonical JSON format. Attached file name: {file_name or 'N/A'}\n\nResume Text:\n{raw_text}"
     messages = [
@@ -951,14 +952,23 @@ async def extract_structured_resume(raw_text, file_name="", server_api_key=None,
     ]
 
     try:
-        raw_response = await call_openrouter(messages, api_key, model, timeout=60.0, max_tokens=3000)
+        raw_response = await call_gemini(
+            messages,
+            api_key,
+            model,
+            timeout=60.0,
+            max_tokens=4000,
+            response_format={"type": "json_object"},
+        )
         parsed = extract_json(raw_response)
         if parsed and isinstance(parsed, dict):
-            return sanitize_extracted_resume(parsed)
-    except Exception:
-        pass
+            cleaned = sanitize_extracted_resume(parsed)
+            return (cleaned, True) if return_meta else cleaned
+    except Exception as exc:
+        print(f"[Gemini] Structured extraction failed, falling back to deterministic parser: {exc}")
 
-    return deterministic_extract_structured_resume(raw_text)
+    det = deterministic_extract_structured_resume(raw_text)
+    return (det, False) if return_meta else det
 
 def build_prompts(payload):
     mode = payload.get('mode', 'strengths_weaknesses')
@@ -1031,17 +1041,14 @@ def build_prompts(payload):
 from tools import web_search
 import asyncio
 
-FREE_FALLBACK_MODELS = [
-    "openrouter/free",
-    "google/gemma-4-31b-it:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "particle-ai/particle-1:free",
-    "baidu/ernie-5.5-flash-preview:free",
+GEMINI_FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
 ]
 
 
 def _strip_images_from_messages(messages):
-    """Return a text-only copy of messages so text-only models never fail on image_url parts."""
+    """Return a text-only copy of messages so text-only fallbacks never fail on image_url parts."""
     cleaned = []
     for msg in messages:
         content = msg.get("content")
@@ -1053,88 +1060,136 @@ def _strip_images_from_messages(messages):
     return cleaned
 
 
-async def call_openrouter(messages, api_key, model, timeout=60.0, max_tokens=2500, response_format=None):
-    payload = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": max_tokens
-    }
-    if response_format:
-        payload["response_format"] = response_format
+def _messages_to_gemini_payload(messages, max_tokens=2500, response_format=None):
+    """Convert OpenAI-style messages (including data-URI images) to Google Gemini generateContent payload."""
+    system_texts = []
+    contents = []
 
-    candidate_models = [model]
-    for fb in FREE_FALLBACK_MODELS:
+    for msg in messages:
+        role = msg.get("role", "user")
+        content = msg.get("content")
+        if role == "system":
+            if isinstance(content, str) and content.strip():
+                system_texts.append(content.strip())
+            continue
+
+        parts = []
+        if isinstance(content, list):
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") == "text" and item.get("text"):
+                    parts.append({"text": str(item["text"])})
+                elif item.get("type") == "image_url":
+                    url = str((item.get("image_url") or {}).get("url") or "")
+                    if url.startswith("data:") and ";base64," in url:
+                        header, b64_data = url.split(";base64,", 1)
+                        mime = header[5:] or "image/png"
+                        parts.append({"inlineData": {"mimeType": mime, "data": b64_data}})
+        elif isinstance(content, str) and content.strip():
+            parts.append({"text": content})
+
+        if parts:
+            gemini_role = "model" if role == "assistant" else "user"
+            contents.append({"role": gemini_role, "parts": parts})
+
+    body = {
+        "contents": contents,
+        "generationConfig": {
+            "maxOutputTokens": max_tokens,
+        },
+    }
+    if system_texts:
+        body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_texts)}]}
+    if response_format and response_format.get("type") == "json_object":
+        body["generationConfig"]["responseMimeType"] = "application/json"
+    return body
+
+
+async def call_gemini(messages, api_key, model="gemini-3.5-flash-lite", timeout=60.0, max_tokens=2500, response_format=None):
+    chosen = (model or "gemini-3.5-flash-lite").strip()
+    if chosen.startswith("models/"):
+        chosen = chosen[7:]
+    if chosen not in GEMINI_FALLBACK_MODELS and not chosen.startswith("gemini-"):
+        chosen = "gemini-3.5-flash-lite"
+
+    candidate_models = [chosen]
+    for fb in GEMINI_FALLBACK_MODELS:
         if fb not in candidate_models:
             candidate_models.append(fb)
 
+    active_messages = messages
     async with httpx.AsyncClient(timeout=timeout) as client:
         last_error = None
         for current_model in candidate_models:
-            payload["model"] = current_model
             for attempt in range(2):
+                payload = _messages_to_gemini_payload(
+                    active_messages,
+                    max_tokens=max_tokens,
+                    response_format=response_format,
+                )
                 try:
                     response = await client.post(
-                        "https://openrouter.ai/api/v1/chat/completions",
-                        headers={
-                            "Authorization": f"Bearer {api_key}",
-                            "Content-Type": "application/json",
-                            "HTTP-Referer": "http://localhost:8000",
-                            "X-Title": "Beevolve Resume Architect AI (Direct Server)"
-                        },
-                        json=payload
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{current_model}:generateContent",
+                        params={"key": api_key},
+                        headers={"Content-Type": "application/json"},
+                        json=payload,
                     )
 
                     if response.status_code == 200:
                         res_json = response.json()
-                        if 'choices' in res_json and len(res_json['choices']) > 0:
-                            content = res_json['choices'][0].get('message', {}).get('content')
-                            if content:
-                                return content
-
-                    elif response.status_code == 402:
-                        print(f"[OpenRouter] Credits depleted for {current_model} (402), switching to free tier fallback...")
+                        candidates = res_json.get("candidates") or []
+                        if candidates:
+                            parts = (candidates[0].get("content") or {}).get("parts") or []
+                            texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text") and not p.get("thought")]
+                            combined = "\n".join(texts).strip()
+                            if combined:
+                                return combined
+                        last_error = f"Empty response from Gemini model {current_model}"
                         break
 
-                    elif response.status_code == 429 or "rate-limited" in response.text.lower():
+                    elif response.status_code == 429 or "rate" in response.text.lower() or "quota" in response.text.lower():
                         if attempt == 0:
-                            print(f"[OpenRouter] Model {current_model} rate-limited (429). Backing off 1.5s...")
+                            print(f"[Gemini] Model {current_model} rate-limited (429). Backing off 1.5s...")
                             await asyncio.sleep(1.5)
                             continue
                         last_error = f"HTTP 429: {current_model} rate-limited"
                         break
 
                     elif response.status_code in (400, 404) and "image" in response.text.lower():
-                        print(f"[OpenRouter] {current_model} rejected image input, retrying as text-only...")
-                        payload["messages"] = _strip_images_from_messages(payload["messages"])
+                        print(f"[Gemini] {current_model} rejected image input, retrying as text-only...")
+                        active_messages = _strip_images_from_messages(active_messages)
                         continue
 
                     else:
                         try:
                             err_body = response.json()
-                            msg = err_body.get('error', {}).get('message')
+                            msg = err_body.get("error", {}).get("message")
                         except Exception:
                             msg = response.text
                         last_error = f"HTTP {response.status_code}: {msg}"
-                        if response.status_code in [502, 503, 504]:
+                        if response.status_code in [500, 502, 503, 504]:
                             await asyncio.sleep(1.5)
                             continue
                         break
                 except httpx.TimeoutException:
-                    print(f"[OpenRouter] Timeout on {current_model}, retrying...")
+                    print(f"[Gemini] Timeout on {current_model}, retrying...")
+                    last_error = f"Timeout on {current_model}"
                     await asyncio.sleep(1.5)
                     continue
                 except Exception as e:
                     last_error = str(e)
                     await asyncio.sleep(1)
 
-        raise ValueError(last_error or "All candidate models failed to return a valid response from OpenRouter.")
+        raise ValueError(last_error or "All candidate Gemini models failed to return a valid response.")
+
 
 async def diagnose_resume(payload, server_api_key=None):
-    api_key = payload.get('apiKey', '').strip() or server_api_key or os.environ.get('OPENROUTER_API_KEY')
+    api_key = payload.get('apiKey', '').strip() or server_api_key or os.environ.get('GEMINI_API_KEY')
     if not api_key:
-        raise ValueError("OpenRouter API Key is required. Please provide it in request or set OPENROUTER_API_KEY environment variable.")
-        
-    model = payload.get('model') or os.environ.get('OPENROUTER_MODEL') or 'openrouter/free'
+        raise ValueError("Gemini API Key is required. Set GEMINI_API_KEY in the backend .env file.")
+
+    model = payload.get('model') or os.environ.get('GEMINI_MODEL') or 'gemini-3.5-flash-lite'
     
     jd = payload.get('jobDescription', '').strip() or 'N/A'
     resume_text = payload.get('resumeText', '')
@@ -1159,7 +1214,7 @@ async def diagnose_resume(payload, server_api_key=None):
             {"role": "user", "content": f"Job Context:\n{jd}\n\nWeb Search Results:\n{search_results}\n\nProvide a concise Research Report listing the most important keywords and trends."}
         ]
         try:
-            research_report = await call_openrouter(researcher_messages, api_key, model)
+            research_report = await call_gemini(researcher_messages, api_key, model)
             print(f"[Researcher] Research report generated successfully. Passing to Agent 2 (Critique).")
             print(f"\n[Researcher] === RESEARCH REPORT ===\n{research_report}\n====================================\n")
         except Exception as e:
@@ -1188,7 +1243,14 @@ async def diagnose_resume(payload, server_api_key=None):
         prompts["messages"][-1]["content"] += f"\n\n--- External Research Report ---\n{research_report}"
     
     try:
-        raw_critique = await call_openrouter(prompts["messages"], api_key, model, timeout=120.0, max_tokens=6500)
+        raw_critique = await call_gemini(
+            prompts["messages"],
+            api_key,
+            model,
+            timeout=120.0,
+            max_tokens=8000,
+            response_format={"type": "json_object"},
+        )
         print(f"[SUCCESS] [Resume Architect] Evaluation and rewriting complete. Returning ATS standard payload.")
         print(f"\n[Resume Architect] === RAW CRITIQUE RESPONSE ===\n{raw_critique}\n================================================\n")
     except Exception as e:

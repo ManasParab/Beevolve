@@ -157,9 +157,26 @@ def test_logo_and_ai_credits_rewire_real_pg():
             assert r_ext.json()["ai_credits"] == {"used": 1, "limit": 25, "remaining": 24}
 
         with patch.object(ra_routes, "diagnose_resume", new=AsyncMock(return_value={"status": "success", "score": 90})):
-            r_diag = client.post("/api/diagnose", json={"resumeText": "Sample resume", "model": "openrouter/free"})
+            r_diag = client.post("/api/diagnose", json={"resumeText": "Sample resume", "model": "gemini-3.5-flash-lite"})
             assert r_diag.status_code == 200
             assert r_diag.json()["ai_credits"] == {"used": 2, "limit": 25, "remaining": 23}
+
+        # Error or fallback MUST NOT consume any AI credits
+        with patch.object(ra_routes, "diagnose_resume", new=AsyncMock(side_effect=ValueError("Gemini unavailable"))):
+            r_err = client.post("/api/diagnose", json={"resumeText": "Sample resume", "model": "gemini-3.5-flash-lite"})
+            assert r_err.status_code == 500
+
+        with patch.object(ra_routes, "diagnose_resume", new=AsyncMock(return_value={"status": "success", "parseWarning": True})):
+            r_pw = client.post("/api/diagnose", json={"resumeText": "Sample resume", "model": "gemini-3.5-flash-lite"})
+            assert r_pw.status_code == 200 and "ai_credits" not in r_pw.json()
+
+        with patch.object(ra_routes, "extract_structured_resume", new=AsyncMock(return_value=({"personalInfo": {"fullName": "Det"}}, False))):
+            r_det = client.post("/api/extract-resume", json={"rawText": "Valid resume text with more than 40 characters for deterministic fallback."})
+            assert r_det.status_code == 200 and "ai_credits" not in r_det.json()
+
+        lim_after_errors = client.get(f"/api/user/{user_id}/limits").json()
+        assert lim_after_errors["usage"]["daily_ai_credits_used"] == 2
+        assert lim_after_errors["usage"]["daily_ai_credits_remaining"] == 23
 
         # Exports must remain unlimited even past 25 downloads and must not consume AI credits
         for _ in range(26):

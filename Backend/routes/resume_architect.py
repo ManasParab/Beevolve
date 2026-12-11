@@ -371,15 +371,25 @@ async def extract_resume_endpoint(
     if not raw_text:
         return JSONResponse(status_code=400, content={"status": "error", "raw": "No resume text provided."})
 
-    server_key = os.environ.get("OPENROUTER_API_KEY")
+    server_key = os.environ.get("GEMINI_API_KEY")
     file_name = payload.get("fileName", "")
-    model = payload.get("model") or os.environ.get("OPENROUTER_MODEL") or "openrouter/free"
+    model = payload.get("model") or os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"
 
     try:
         _ensure_ai_credits_available(conn, user_id)
-        structured_data = await extract_structured_resume(raw_text, file_name, server_key, model)
-        ai_credits = _consume_ai_credit(conn, user_id, "extract_resume", model=model)
-        return JSONResponse(content={"status": "success", "data": structured_data, "ai_credits": ai_credits})
+        try:
+            ext_res = await extract_structured_resume(raw_text, file_name, server_key, model, return_meta=True)
+        except TypeError:
+            ext_res = await extract_structured_resume(raw_text, file_name, server_key, model)
+        if isinstance(ext_res, tuple):
+            structured_data, ai_succeeded = ext_res
+        else:
+            structured_data, ai_succeeded = ext_res, bool(ext_res)
+
+        resp_body = {"status": "success", "data": structured_data}
+        if ai_succeeded and isinstance(structured_data, dict) and structured_data:
+            resp_body["ai_credits"] = _consume_ai_credit(conn, user_id, "extract_resume", model=model)
+        return JSONResponse(content=resp_body)
     except HTTPException:
         raise
     except Exception:
@@ -405,15 +415,19 @@ async def diagnose_endpoint(
     except Exception:
         return JSONResponse(status_code=400, content={"status": "error", "raw": "Invalid JSON body."})
 
-    server_key = os.environ.get("OPENROUTER_API_KEY")
-    model = payload.get("model") or os.environ.get("OPENROUTER_MODEL") or "openrouter/free"
+    server_key = os.environ.get("GEMINI_API_KEY")
+    model = payload.get("model") or os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"
 
     try:
         _ensure_ai_credits_available(conn, user_id)
         result = await diagnose_resume(payload, server_key)
-        ai_credits = _consume_ai_credit(conn, user_id, "diagnose", model=model)
-        if isinstance(result, dict):
-            result["ai_credits"] = ai_credits
+        ai_produced_output = (
+            isinstance(result, dict)
+            and result.get("status") == "success"
+            and not result.get("parseWarning")
+        )
+        if ai_produced_output:
+            result["ai_credits"] = _consume_ai_credit(conn, user_id, "diagnose", model=model)
         return JSONResponse(content=result)
     except HTTPException:
         raise
