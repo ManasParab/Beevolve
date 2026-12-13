@@ -244,6 +244,99 @@ def create_order(
     }
 
 
+def _fulfill_capture(conn, order, payment, *, signature_verified):
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT public.apply_payment_success(
+              %s::text, %s::text, %s::text, %s::integer, %s::boolean
+            )
+            """,
+            (
+                order["provider_order_id"],
+                payment["id"],
+                payment.get("method"),
+                int(payment["amount"]),
+                signature_verified,
+            ),
+        )
+    enqueue_invoice(conn, payment)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT MAX(expires_at) AS expires_at FROM public.subscriptions WHERE order_id = %s",
+            (order["id"],),
+        )
+        expiry = cur.fetchone()["expires_at"]
+    conn.commit()
+    return {
+        "success": True,
+        "message": "Payment verified successfully!",
+        "amount": payment["amount"],
+        "currency": payment["currency"],
+        "expires_at": expiry,
+    }
+
+
+@router.post("/recover/{plan_id}")
+def recover_payment(
+    plan_id: UUID,
+    user_id: str = Depends(get_current_user_id),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Recover a previously captured one-time order without creating a charge."""
+    if client is None:
+        raise HTTPException(503, "Payment service is currently unavailable.")
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT o.id, o.provider_order_id, o.amount, o.currency, o.provider_payment_id,
+                      o.order_status
+                 FROM public.orders o
+                WHERE o.user_id = %s AND o.payment_provider = 'razorpay'
+                  AND o.checkout_razorpay_mode = %s AND o.checkout_subscription_id IS NULL
+                  AND o.payment_mode IS DISTINCT FROM 'e-mandate'
+                  AND o.provider_order_id IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM public.subscriptions s WHERE s.order_id = o.id
+                                  AND s.provider_subscription_id IS NOT NULL)
+                  AND EXISTS (SELECT 1 FROM public.order_items i
+                              WHERE i.order_id = o.id AND i.plan_id = %s)
+                ORDER BY (o.order_status = 'pending') DESC, o.created_date DESC
+                LIMIT 1 FOR UPDATE OF o""",
+            (user_id, settings.razorpay_mode, plan_id),
+        )
+        order = cur.fetchone()
+    if not order:
+        raise HTTPException(404, "No matching checkout was found.")
+    if order["order_status"] == "placed":
+        return {"success": True, "message": "This payment is already recorded. Check your dashboard."}
+    order_id = order["provider_order_id"]
+    try:
+        remote = client.order.fetch(order_id, timeout=5)
+        if (remote.get("id") != order_id or remote.get("amount") != order["amount"]
+            or remote.get("currency") != order["currency"]):
+            raise HTTPException(409, "Razorpay order details do not match Beevolve.")
+        if remote.get("status") != "paid":
+            return {"success": False, "message": "Razorpay has not confirmed a captured payment for this checkout."}
+        if remote.get("amount_paid") != order["amount"]:
+            raise HTTPException(409, "Razorpay paid amount does not match Beevolve.")
+        items = client.order.payments(order_id, timeout=5).get("items", [])
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Could not check Razorpay. Retry this check without paying again.") from exc
+
+    captures = [p for p in items if p.get("status") == "captured"]
+    if len(captures) != 1:
+        raise HTTPException(409, "Razorpay did not return exactly one captured payment for this order.")
+    payment = captures[0]
+    if (not payment.get("id") or payment.get("order_id") != order_id
+        or type(payment.get("amount")) is not int or payment["amount"] <= 0
+        or payment["amount"] != order["amount"] or payment.get("currency") != order["currency"]
+        or payment.get("amount_refunded", 0) != 0
+        or order["provider_payment_id"] not in (None, payment["id"])):
+        raise HTTPException(409, "The captured payment does not match the original order.")
+    return _fulfill_capture(conn, order, payment, signature_verified=False)
+
+
 @router.post("/verify")
 def verify_payment(
     data: PaymentVerification,
@@ -301,36 +394,7 @@ def verify_payment(
 
     payment_status = payment.get("status")
     if payment_status == "captured":
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT public.apply_payment_success(
-                  %s::text, %s::text, %s::text, %s::integer, %s::boolean
-                )
-                """,
-                (
-                    data.razorpay_order_id,
-                    data.razorpay_payment_id,
-                    payment.get("method"),
-                    int(payment["amount"]),
-                    True,
-                ),
-            )
-        enqueue_invoice(conn, payment)
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT MAX(expires_at) AS expires_at FROM public.subscriptions WHERE order_id = %s",
-                (order["id"],),
-            )
-            expiry = cur.fetchone()["expires_at"]
-        conn.commit()
-        return {
-            "success": True,
-            "message": "Payment verified successfully!",
-            "amount": payment["amount"],
-            "currency": payment["currency"],
-            "expires_at": expiry,
-        }
+        return _fulfill_capture(conn, order, payment, signature_verified=True)
 
     if payment_status == "authorized":
         with conn.cursor() as cur:

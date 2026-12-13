@@ -456,7 +456,7 @@ class FakeCursor:
             and "pl.id = %s" in q
             and "LOWER(pr.name) = LOWER(%s)" not in q
         ):
-            pl = self.store.plans.get(str(params[0]))
+            pl = self.store.plans.get(str(params[-1]))
             if pl:
                 pr = self.store.products[pl["product_id"]]
                 if pl["status"] == "active" and pr["status"] == "active" and pr["is_active"]:

@@ -65,7 +65,7 @@
     #pay-button,#retry-verification{min-height:44px}
     #pay-button{width:100%;justify-content:center}
     #checkout-notice:not([hidden]){border:1px solid var(--border);border-radius:9px;padding:12px 14px;background:var(--surface-2)}
-    #retry-verification[hidden]{display:none}
+    #retry-verification[hidden],#recover-autopay[hidden]{display:none}
     #checkout-success{max-height:calc(100dvh - 24px);overflow:auto;padding:28px}
     #checkout-success h2{font:600 28px 'Fraunces',serif;margin-bottom:12px}
     body:has(#checkout-success[open]){overflow:hidden}
@@ -106,6 +106,7 @@
 <p id="autopay-status" class="checkout-notice" role="status" hidden></p>
 <label id="consent-label" class="checkout-notice" hidden><input id="recurring-consent" type="checkbox"> I authorize the scheduled monthly charges.</label>
 <p id="checkout-notice" class="checkout-notice" role="status" hidden></p>
+<button id="recover-autopay" class="btn-primary" type="button" hidden>Check existing AutoPay payment</button>
 <button id="retry-verification" class="btn-primary" type="button" hidden>Retry verification</button>
 <dialog id="checkout-success" aria-labelledby="checkout-success-title"><h2 id="checkout-success-title">Payment confirmed</h2><p id="checkout-success-copy"></p><a class="btn-primary" href="dashboard.html" autofocus>Return to dashboard</a></dialog>
 
@@ -129,6 +130,7 @@
     let selectedManualPlan;
     const consent = document.getElementById("recurring-consent");
     const notice = document.getElementById("checkout-notice");
+    const recoverAutoPay = document.getElementById("recover-autopay");
     const retry = document.getElementById("retry-verification");
     document.getElementById("checkout-success").addEventListener("close", () => {
       window.location.assign("dashboard.html");
@@ -206,6 +208,7 @@
         document.getElementById("service-name").textContent = matched.name;
         const updateDisplayedPrice = () => {
           const useAutopay = Boolean(autopayCheckbox?.checked && autopayPlan);
+          recoverAutoPay.hidden = !useAutopay;
           selectedManualPlan = lockManual ? matched : annualRadio.checked && annual ? annual : oneTime;
           planId = selectedManualPlan.plan_id;
           const selected = useAutopay ? autopayPlan : selectedManualPlan;
@@ -385,6 +388,11 @@
         link.textContent = "Review pending checkout";
         notice.append(" ", link);
       }
+      if (error.pendingConflict && !autopayCheckbox.checked) {
+        retry.textContent = "Check existing payment";
+        retry.hidden = false;
+        retry.onclick = recoverManualPayment;
+      }
       button.disabled = Boolean(error.pendingConflict);
       button.firstChild.textContent = "Continue to payment ";
     }
@@ -399,6 +407,55 @@
       await verifyCheckoutEndpoint("/api/payments/verify", payment, "Unable to verify payment right now.");
     }
 
+    async function paymentRequest(path, options) {
+      const send = () => fetch(`${API_BASE}${path}`, {credentials: "include", ...options});
+      const response = await send();
+      if (response.status !== 401) return response;
+      const refreshed = await fetch(`${API_BASE}/api/auth/refresh`, {method:"POST", credentials:"include"});
+      return refreshed.ok ? send() : response;
+    }
+
+    recoverAutoPay.onclick = async () => {
+      recoverAutoPay.disabled = true;
+      const wasDisabled = button.disabled;
+      button.disabled = true;
+      try {
+        const response = await paymentRequest(`/api/subscriptions/recover/${encodeURIComponent(autopayPlanId)}`, {method:"POST"});
+        const result = await response.json();
+        if (result.success) {
+          location.assign("dashboard.html");
+          return;
+        }
+        showNotice(result.detail || result.message || "Could not check the existing AutoPay payment.");
+        if (result.pending) {
+          button.firstChild.textContent = "Awaiting payment confirmation ";
+          return;
+        }
+      } catch {
+        showNotice("Could not check Razorpay. Try again without paying.");
+      } finally {
+        recoverAutoPay.disabled = false;
+      }
+      button.disabled = wasDisabled;
+    };
+
+    async function recoverManualPayment() {
+      retry.disabled = true;
+      try {
+        const response = await paymentRequest(`/api/payments/recover/${encodeURIComponent(planId)}`, {method:"POST"});
+        const result = await response.json();
+        if (result.success) {
+          location.assign("dashboard.html");
+          return;
+        }
+        showNotice(result.detail || result.message || "Could not verify the previous payment.");
+      } catch {
+        showNotice("Could not check Razorpay. Try again without paying.");
+      } finally {
+        retry.disabled = false;
+      }
+    }
+
     async function verifyCheckoutEndpoint(endpoint, payment, fallbackError) {
       if (!payment?.razorpay_payment_id || !payment.razorpay_signature ||
           !(payment.razorpay_order_id || payment.razorpay_subscription_id)) {
@@ -406,9 +463,11 @@
         return;
       }
       retry.hidden = true;
+      retry.textContent = "Retry verification";
       button.disabled = true;
+      button.firstChild.textContent = "Checking payment confirmation ";
       try {
-        const response = await fetch(`${API_BASE}${endpoint}`, {
+        const response = await paymentRequest(endpoint, {
           method: "POST",
           credentials: "include",
           headers: {"Content-Type": "application/json"},
@@ -433,6 +492,11 @@
         }
         showNotice(result.message || "Payment confirmation is pending.");
         if (result.pending) {
+          button.firstChild.textContent = "Awaiting payment confirmation ";
+          if (endpoint === "/api/subscriptions/verify") {
+            recoverAutoPay.hidden = false;
+            return;
+          }
           retry.hidden = false;
           retry.onclick = () => verifyCheckoutEndpoint(endpoint, payment, fallbackError);
           return;

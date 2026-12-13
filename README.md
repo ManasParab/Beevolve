@@ -70,6 +70,70 @@ Swagger:
 
 ## Razorpay setup and testing
 
+### Tuesday presenter setup
+
+Create a dedicated, blank UTF-8 PostgreSQL database on loopback. Use pgAdmin or
+run this as a PostgreSQL administrator:
+
+```sql
+CREATE DATABASE beevolve_demo_tuesday WITH TEMPLATE template0 ENCODING 'UTF8';
+```
+
+From the repository root, use the existing backend virtual environment and
+copy `Backend/.env.example` to `Backend/.env` only if the destination is absent.
+Set `DATABASE_URL` to the new demo database, generate private JWT secrets, set
+`APP_ENV=development`, and use your own Razorpay Test key pair. Keep the
+standard local frontend/backend URL settings. Configure `RAZORPAY_TEST_WEBHOOK_SECRET`
+only for an actual Test webhook endpoint. For signup and password reset set
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and optionally
+`SMTP_FROM_EMAIL`. For Resume Architect AI, configure `GEMINI_API_KEY` and
+optionally `GEMINI_MODEL`.
+
+Run these from `Backend` with the environment activated:
+
+```powershell
+python -m presenter_setup prepare
+python -m presenter_setup link <resume-plan> <toolkit-plan> <portfolio-plan> <roadmap-plan>
+```
+
+Replace the placeholders with four distinct existing Razorpay Test plan IDs
+from the account that issued your keys. Each plan must charge ₹5 INR monthly
+with interval 1. Beevolve uses 12 billing cycles. The command verifies and
+links the existing plans and configures ₹10 for 30 days and ₹50 for 365 days.
+It never creates a Razorpay plan. `prepare` applies missing migrations
+transactionally, recording them in the demo database so it can be rerun.
+It refuses existing databases initialized outside the script. Back up the demo
+database before changing a setup that already contains purchases.
+
+Start each command in a separate terminal from `Backend`:
+
+```powershell
+python -m presenter_setup api
+python -m presenter_setup web
+python -m presenter_setup invoice
+python -m presenter_setup reminders
+```
+
+The last two are optional. For invoices set `ZOHO_INVOICING_ENABLED=true`
+before starting FastAPI and configure all five `ZOHO_TEST_*` variables from
+the example. Set `ZOHO_TEST_EMAIL_RECIPIENT` to an inbox the presenter controls
+and restart the worker after changing it. The worker sends the paid receipt and
+PDF only to this configured address. The invoice uses the purchaser name,
+Beevolve ownership, purchased service, and verified amount from PostgreSQL.
+Zoho Test contacts use the controlled address for email and PostgreSQL retains
+the actual purchaser email. The authenticated owner can view and download the
+paid invoice from Manage Subscription regardless of receipt email delivery.
+Legacy `ZOHO_*` names need to be mapped explicitly. Leave invoicing disabled if Zoho is unavailable.
+The reminder command disables scheduled email. After the presenter signs up and
+verifies their email, seed two labeled demo notices without sending email:
+
+```powershell
+python -m presenter_setup notices <verified-customer-email>
+```
+
+Open [Beevolve](http://127.0.0.1:5500/Frontend/index.html) and
+[database health](http://127.0.0.1:8000/api/health/db).
+
 ### 1. Prepare PostgreSQL
 
 For a fresh local database, run `database/02_beevolve_postgres_standalone.sql`,
@@ -211,7 +275,7 @@ Use only Razorpay Test instruments:
 - Before release, finish Test verification of first recurring payment capture,
   genuine webhook signatures and processing, and automatic renewal. Synthetic
   webhook tests passed, but these provider flows remain pending.
-- Zoho invoice generation and email delivery are pending. SMTP currently
+- Zoho Test Invoice is available with the optional worker described below. SMTP currently
   handles authentication emails only.
 
 ### Local Google sign-in and password reset

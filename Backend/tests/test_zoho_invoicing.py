@@ -50,6 +50,12 @@ class TestZohoInvoicing(TestCase):
                "service_name": "Example service", "provider_payment_id": "pay_fixture",
                "amount": 1000, "currency": "INR", "paid_date": date(2026, 12, 8),
                "zoho_contact_id": "contact", "zoho_invoice_id": "invoice", "step": "invoice"}
+        zoho.request.return_value = {"contact": {"contact_id": "contact"}}
+        self.assertEqual(zoho.execute({**job, "step": "contact"}, "token"), "contact")
+        contact = zoho.request.call_args.kwargs["json"]
+        self.assertEqual(contact["contact_name"], job["customer_name"])
+        self.assertEqual(contact["contact_persons"][0]["email"], zoho.recipient)
+        self.assertNotEqual(zoho.recipient, job["customer_email"])
         zoho.request.return_value = {"invoice": {"invoice_id": "invoice"}}
         self.assertEqual(zoho.execute(job, "token"), "invoice")
         payload = zoho.request.call_args.kwargs["json"]

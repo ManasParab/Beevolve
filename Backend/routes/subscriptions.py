@@ -19,7 +19,7 @@ from database import get_db
 from invoice_outbox import enqueue_invoice
 from paid_access import guard_checkout
 from routes.auth import get_current_user_id
-from routes.webhooks import epoch_to_dt
+from routes.webhooks import dispatch_event, epoch_to_dt
 from razorpay_plans import matches_monthly_plan
 
 router = APIRouter(prefix="/api/subscriptions", tags=["Subscriptions"])
@@ -253,9 +253,10 @@ def create_subscription(
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
                    AND pr.slug <> 'beevolve-premium'
+                   AND (to_jsonb(pl)->>'checkout_scope' IS NULL OR to_jsonb(pl)->>'checkout_scope' = %s)
                  LIMIT 1
                 """,
-                (plan_uuid,),
+                (settings.razorpay_mode, plan_uuid),
             )
             plan = cur.fetchone()
 
@@ -273,11 +274,12 @@ def create_subscription(
                    AND pr.status = 'active'
                    AND pr.is_active = TRUE
                    AND pr.slug <> 'beevolve-premium'
+                   AND (to_jsonb(pl)->>'checkout_scope' IS NULL OR to_jsonb(pl)->>'checkout_scope' = %s)
                  ORDER BY COALESCE((to_jsonb(pl)->>'recurring_only')::boolean, FALSE) DESC,
                           pl.created_date ASC
                  LIMIT 1
                 """,
-                (service_name,),
+                (settings.razorpay_mode, service_name),
             )
             plan = cur.fetchone()
 
@@ -460,6 +462,74 @@ def _verify_payment_belongs_to_subscription(
         return True
     # The provider may not have published the invoice linkage yet.
     return False
+
+
+@router.post("/recover/{plan_id}")
+def recover_subscription(
+    plan_id: UUID,
+    user_id: str = Depends(get_current_user_id),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Check the original pending agreement without creating a subscription or payment."""
+    if client is None:
+        raise HTTPException(503, "Razorpay is temporarily unavailable.")
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT o.id, o.checkout_subscription_id, o.amount, o.currency
+                 FROM public.orders o
+                WHERE o.user_id = %s AND o.checkout_razorpay_mode = %s
+                  AND o.payment_provider = 'razorpay' AND o.order_status = 'pending'
+                  AND o.checkout_subscription_id IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM public.order_items i
+                               JOIN public.mst_plan p ON p.id = i.plan_id
+                               WHERE i.order_id = o.id AND p.product_id =
+                                 (SELECT product_id FROM public.mst_plan WHERE id = %s))
+                ORDER BY o.created_date DESC LIMIT 2""",
+            (user_id, settings.razorpay_mode, plan_id),
+        )
+        orders = cur.fetchall()
+    if not orders:
+        raise HTTPException(404, "No pending AutoPay checkout was found. Check your dashboard for existing access.")
+    if len(orders) != 1:
+        raise HTTPException(409, "Multiple pending AutoPay setups require review. Do not pay again.")
+    order = orders[0]
+    sid = order["checkout_subscription_id"]
+    try:
+        subscription = client.subscription.fetch(sid, timeout=5)
+        notes = subscription.get("notes")
+        if subscription.get("id") != sid or not isinstance(notes, dict) or notes.get("order_id") != str(order["id"]):
+            raise HTTPException(409, "Razorpay subscription does not match this checkout.")
+        invoices = client.invoice.all({"subscription_id": sid, "count": 100}, timeout=5)["items"]
+        if len(invoices) >= 100:
+            raise HTTPException(409, "This agreement requires payment history review.")
+        paid = [inv for inv in invoices if inv.get("status") == "paid"]
+        if not paid:
+            return {"success": False, "pending": True,
+                    "message": "Razorpay has not confirmed the first payment. Do not authorize again."}
+        if len(paid) != 1:
+            raise HTTPException(409, "Multiple paid invoices require review before recovery.")
+        invoice = paid[0]
+        payment_id = invoice.get("payment_id")
+        if not payment_id or invoice.get("subscription_id") != sid:
+            raise HTTPException(409, "Razorpay has not confirmed the invoice payment link.")
+        payment = client.payment.fetch(payment_id, timeout=5)
+        if (payment.get("id") != payment_id or payment.get("status") != "captured"
+            or type(payment.get("amount")) is not int or payment["amount"] <= 0
+            or payment["amount"] != order["amount"] or payment.get("currency") != order["currency"]
+            or invoice.get("amount_paid") != order["amount"]
+            or not invoice.get("order_id") or invoice["order_id"] != payment.get("order_id")
+            or payment.get("amount_refunded", 0) != 0):
+            raise HTTPException(409, "Razorpay has not confirmed a matching captured first payment.")
+        # Reuse the independently verified, idempotent charge path, including the invoice outbox.
+        dispatch_event(conn, "subscription.charged", {"payload": {
+            "subscription": {"entity": subscription}, "payment": {"entity": payment},
+        }})
+        conn.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Could not verify the existing AutoPay payment. Retry this check without paying again.") from exc
+    return {"success": True, "message": "AutoPay payment verified. Check your dashboard."}
 
 
 @router.post("/verify")

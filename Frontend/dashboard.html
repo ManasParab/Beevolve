@@ -98,6 +98,7 @@
     .expiry-warning{color:var(--amber-light);background:rgba(232,163,61,.09);padding:9px 12px;border-radius:8px;font-size:13px;margin:0 0 10px}
     .expiry-warning.urgent{color:#ffb6a7;border:1px solid #a65848;background:rgba(166,88,72,.14)}
     .subscription-actions .renew-access,.subscription-actions .manage-access{flex:1 1 155px;min-height:44px;text-align:center}
+    .notification-demo-label{color:var(--text-muted);font-size:11px;font-weight:600;margin:8px 2px}
     .notification-control{position:relative}
     #notification-bell{position:relative;display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--amber-light);cursor:pointer}
     #notification-count{position:absolute;top:-5px;right:-5px;min-width:18px;padding:2px 4px;border-radius:12px;background:var(--amber);color:#17120c;font-size:10px;font-weight:800}
@@ -327,11 +328,12 @@
           previews.hidden = !demo.length;
           if (demo.length) {
             const title = document.createElement("h3");
-            title.textContent = "Simulated reminder preview";
+            title.textContent = "Demo preview";
+            title.className = "notification-demo-label";
             previews.append(title);
             for (const item of demo) {
               const card = document.createElement("p");
-              card.className = item.message.includes("tomorrow") ? "expiry-warning urgent" : "expiry-warning";
+              card.className = item.message.includes("in 1 day") ? "expiry-warning urgent" : "expiry-warning";
               card.textContent = item.message;
               previews.append(card);
             }
@@ -351,7 +353,17 @@
               else await loadNotifications();
             } catch { notificationItems.textContent = "Could not update this notification. Try again."; }
           };
-          notificationItems.append(button);
+          let group = item.simulated ? notificationItems.querySelector(".notification-demo-group") : null;
+          if (item.simulated && !group) {
+            group = document.createElement("section");
+            group.className = "notification-demo-group";
+            const label = document.createElement("p");
+            label.className = "notification-demo-label";
+            label.textContent = "Demo preview";
+            group.append(label);
+            notificationItems.append(group);
+          }
+          (group || notificationItems).append(button);
         }
       } catch { notificationItems.textContent = "Notifications are temporarily unavailable."; }
     }

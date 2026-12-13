@@ -87,8 +87,13 @@ def scan(conn, cutoff, provider, now=None):
             days = reminder_window(expiry, now)
             if days or cutoff <= expiry <= now:
                 event = days or "expired"
-                message = (f'{row["name"]}: access expires on {expiry:%d %b %Y}.' if days
-                           else f'{row["name"]}: access expired on {expiry:%d %b %Y}.')
+                name = row["name"]
+                if days == 1:
+                    message = f"{name} — Expiring soon: Your access expires in 1 day. Renew to continue using this service."
+                elif days == 7:
+                    message = f"{name} — Renewal reminder: Your access expires in 7 days. Renew before your subscription ends."
+                else:
+                    message = f"{name} — Access expired: Renew to continue using this service."
                 record(cur,row["user_id"],row["product_id"],f'expiry:{row["product_id"]}:{expiry.isoformat()}:{event}',message)
     conn.commit()
 
