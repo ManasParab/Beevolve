@@ -1,4 +1,4 @@
-"""Prepare a dedicated local Beevolve Test database and run demo services."""
+"""Prepare a dedicated local Beevolve Test database and run local services."""
 import argparse
 from datetime import datetime, timezone
 import os
@@ -29,8 +29,9 @@ MIGRATIONS = (
 
 def check_database(conn):
     row = conn.execute("SELECT current_database() AS name, host(inet_server_addr()) AS host, current_setting('server_encoding') AS encoding").fetchone()
-    if not row["name"].startswith("beevolve_demo_") or row["host"] not in ("127.0.0.1", "::1") or row["encoding"] != "UTF8":
-        raise SystemExit("Use a local UTF-8 database named beevolve_demo_<name>.")
+    test_name = row["name"] == "beevolve_test" or row["name"].startswith(("beevolve_test_", "beevolve_demo_"))
+    if not test_name or row["host"] not in ("127.0.0.1", "::1") or row["encoding"] != "UTF8":
+        raise SystemExit("Use a local UTF-8 database named beevolve_test or beevolve_test_<name>.")
 
 
 def migrate(conn):
@@ -40,7 +41,7 @@ def migrate(conn):
         state = conn.execute("""SELECT to_regclass('public.beevolve_demo_migrations') AS ledger,
                                 (SELECT count(*) FROM pg_tables WHERE schemaname='public') AS tables""").fetchone()
         if not state["ledger"] and state["tables"]:
-            raise SystemExit("Use a blank demo database or one already initialized by this command.")
+            raise SystemExit("Use a blank Test database or one already initialized by this command.")
         conn.execute("CREATE TABLE IF NOT EXISTS public.beevolve_demo_migrations (path text PRIMARY KEY)")
         for path in ("database/02_beevolve_postgres_standalone.sql", *MIGRATIONS):
             if not conn.execute("SELECT 1 FROM public.beevolve_demo_migrations WHERE path=%s", (path,)).fetchone():
@@ -81,7 +82,7 @@ def configure_prices(conn, ids):
 def seed_notices(conn, email):
     user = conn.execute("SELECT id FROM public.users WHERE lower(email)=lower(%s) AND email_verified", (email,)).fetchone()
     if not user:
-        raise SystemExit("Sign up and verify the presenter account first.")
+        raise SystemExit("Sign up and verify the local Test account first.")
     with conn.cursor() as cur:
         for slug, key, message in (
             ("portfolio-review", "one", "Portfolio Review — Expiring soon: Your access expires in 1 day. Renew to continue using this service."),
