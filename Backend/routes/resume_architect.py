@@ -13,7 +13,7 @@ import psycopg
 
 from database import get_db
 from pdf_generator import generate_ats_pdf_bytes
-from routes.auth import get_current_user
+from routes.auth import require_verified_email
 from routes.services import (
     require_active_service,
     user_has_active_service,
@@ -47,7 +47,7 @@ def serve_resume_architect_logo():
 @router.get("/services/resume-architect")
 def serve_resume_architect_page(
     request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_verified_email),
     conn: psycopg.Connection = Depends(get_db),
 ):
     """Serve Resume Architect UI only to logged-in subscribers with a valid encrypted launch grant."""
@@ -67,7 +67,7 @@ def serve_resume_architect_page(
 
 @router.get("/api/users")
 def get_authenticated_resume_user(
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_verified_email),
     conn: psycopg.Connection = Depends(get_db),
 ):
     """Return ONLY the currently authenticated user (never expose other users)."""

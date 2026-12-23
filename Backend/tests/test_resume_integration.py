@@ -84,6 +84,19 @@ def run_e2e_checks() -> None:
             )
         conn.commit()
 
+        # A paid service remains blocked if the authenticated account is unverified.
+        with conn.cursor() as cur:
+            cur.execute("UPDATE public.users SET email_verified = FALSE WHERE id = %s", (user_a,))
+        conn.commit()
+        assert client.post("/api/services/resume-architect/launch").status_code == 403
+        assert client.get("/services/resume-architect").status_code == 403
+        assert client.get(f"/api/user/{user_a}/limits").status_code == 403
+        assert client.get("/api/auth/profile").json()["profile"]["email_verified"] is False
+
+        with conn.cursor() as cur:
+            cur.execute("UPDATE public.users SET email_verified = TRUE WHERE id = %s", (user_a,))
+        conn.commit()
+
         # Verify /api/subscriptions/me shows Resume Architect as active
         subs_res = client.get("/api/subscriptions/me")
         assert subs_res.status_code == 200

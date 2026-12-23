@@ -175,6 +175,18 @@ def get_current_user_id(user: dict[str, Any] = Depends(get_current_user)) -> str
     return str(user["id"])
 
 
+def require_verified_email(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Require the authenticated user's database-backed email verification status."""
+    if not user.get("email_verified"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email verification is required to access services.",
+        )
+    return user
+
+
 def _log_activity(
     conn: psycopg.Connection,
     actor_user_id: str | None,
@@ -726,12 +738,6 @@ def login_user(
 
     if not verify_password(data.password, user["password_hash"]):
         _record_failure("Incorrect email or password.")
-
-    if settings.require_email_verification and not user.get("email_verified"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Please verify your email before signing in.",
-        )
 
     _login_attempts.pop(key, None)
     access_token, raw_refresh, expires_in = _issue_session_tokens(conn, user)

@@ -864,6 +864,18 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
         saved = self.store.users[user_id]
         self.assertNotEqual(saved["password_hash"], "Password@1")
         self.assertTrue(security.verify_password("Password@1", saved["password_hash"]))
+        self.assertFalse(saved["email_verified"])
+
+        # An unverified account can sign in without creating a second user.
+        unverified_login = auth_routes.login_user(
+            auth_routes.LoginRequest(email="tanay@example.com", password="Password@1"),
+            make_request(),
+            Response(),
+            self.conn,
+        )
+        self.assertTrue(unverified_login["authenticated"])
+        self.assertFalse(unverified_login["user"]["email_verified"])
+        self.assertEqual(len(self.store.users), 1)
 
         # Duplicate mobile -> 409
         with self.assertRaises(HTTPException) as dup:
@@ -1047,7 +1059,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                     plan_id="61af1c9e-ba0f-4a83-ac8d-e95773a13b04",
                     coupon_code="SAVE20",
                 ),
-                user_id=uid,
+                user=self.store.users[uid],
                 conn=self.conn,
             )
             self.assertEqual(order_resp["amount"], 80)
@@ -1187,7 +1199,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                         plan_id="61af1c9e-ba0f-4a83-ac8d-e95773a13b04",
                         service="Career Toolkit",
                     ),
-                    user_id=uid,
+                    user=self.store.users[uid],
                     conn=self.conn,
                 )
         self.assertEqual(ctx.exception.status_code, 409)
@@ -1203,7 +1215,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                         plan_id=premium_plan["id"],
                         service="Beevolve Premium Plan",
                     ),
-                    user_id=uid,
+                    user=self.store.users[uid],
                     conn=self.conn,
                 )
         self.assertEqual(ctx.exception.status_code, 409)
@@ -1227,7 +1239,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                     plan_id=premium_plan["id"],
                     service="Beevolve Premium Plan",
                 ),
-                user_id=uid,
+                user=self.store.users[uid],
                 conn=self.conn,
             )
         self.assertTrue(premium_subscription["success"])
@@ -1250,7 +1262,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                         plan_id=premium_plan["id"],
                         service="Beevolve Premium Plan",
                     ),
-                    user_id=uid,
+                    user=self.store.users[uid],
                     conn=self.conn,
                 )
         self.assertEqual(ctx.exception.status_code, 409)
@@ -1268,7 +1280,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                         plan_id=premium_plan["id"],
                         service="Beevolve Premium Plan",
                     ),
-                    user_id=uid,
+                    user=self.store.users[uid],
                     conn=self.conn,
                 )
         self.assertEqual(ctx.exception.status_code, 409)
@@ -1286,7 +1298,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                         plan_id=premium_plan["id"],
                         service="Beevolve Premium Plan",
                     ),
-                    user_id=uid,
+                    user=self.store.users[uid],
                     conn=self.conn,
                 )
         self.assertEqual(ctx.exception.status_code, 409)
@@ -1390,6 +1402,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
             self.conn,
         )
         uid = reg["user_id"]
+        self.store.users[uid]["email_verified"] = True
         premium_plan = self.store.plans["f2abd14c-a2af-422c-95aa-01a1502dde9c"]
         premium_plan["provider_plan_id_test"] = "plan_test_premium"
 
@@ -1409,7 +1422,7 @@ class TestBeEvolvePostgresBackend(unittest.TestCase):
                     plan_id=premium_plan["id"],
                     service="Beevolve Premium Plan",
                 ),
-                user_id=uid,
+                user=self.store.users[uid],
                 conn=self.conn,
             )
             self.assertTrue(created["key_id"].startswith("rzp_test_"))

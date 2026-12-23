@@ -18,7 +18,7 @@ from zoho_service import ZohoInvoice
 from database import get_db
 from invoice_outbox import enqueue_invoice
 from paid_access import guard_checkout
-from routes.auth import get_current_user_id
+from routes.auth import get_current_user_id, require_verified_email
 from routes.webhooks import dispatch_event, epoch_to_dt
 from razorpay_plans import matches_monthly_plan
 
@@ -220,10 +220,11 @@ def list_active_plans(conn: psycopg.Connection = Depends(get_db)):
 @router.post("/create")
 def create_subscription(
     data: SubscriptionRequest,
-    user_id: str = Depends(get_current_user_id),
+    user: dict = Depends(require_verified_email),
     conn: psycopg.Connection = Depends(get_db),
 ):
     """Create local order/order_items in PostgreSQL and start a Razorpay recurring subscription."""
+    user_id = str(user["id"])
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

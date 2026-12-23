@@ -83,7 +83,8 @@
       button.innerHTML =
         button.dataset.originalText || button.innerHTML;
 
-      button.disabled = false;
+      delete button.dataset.originalText;
+      updateSubmitButtons();
 
     }
   }
@@ -141,6 +142,40 @@ function normalizeMobile(value) {
     }
 
     return "";
+  }
+
+  function updateSubmitButtons() {
+    const loginEmail = $("login-email");
+    const loginPassword = $("login-pass");
+    const loginButton = loginForm?.querySelector(".btn-primary");
+    if (loginButton && !loginButton.dataset.originalText) {
+      loginButton.disabled = !(
+        loginEmail?.value.trim() &&
+        loginEmail.checkValidity() &&
+        loginPassword?.value
+      );
+    }
+
+    const name = $("reg-name");
+    const mobile = $("reg-mobile");
+    const email = $("reg-email");
+    const password = $("reg-pass");
+    const confirmation = $("reg-confirm-pass");
+    const terms = registerForm?.querySelector('input[type="checkbox"]');
+    const registerButton = registerForm?.querySelector(".btn-primary");
+    if (registerButton && !registerButton.dataset.originalText) {
+      registerButton.disabled = !(
+        name?.value.trim().length >= 2 &&
+        email?.value.trim() &&
+        email.checkValidity() &&
+        normalizeMobile(mobile?.value) &&
+        password?.value &&
+        !validatePassword(password.value) &&
+        confirmation?.value &&
+        confirmation.value === password.value &&
+        terms?.checked
+      );
+    }
   }
 
 
@@ -343,6 +378,7 @@ function normalizeMobile(value) {
 
 
     showMessage("");
+    updateSubmitButtons();
   }
 
 
@@ -758,8 +794,27 @@ function normalizeMobile(value) {
 
   confirmPass?.addEventListener(
     "input",
-    updateConfirmHint
+    () => {
+      updateConfirmHint();
+      updateSubmitButtons();
+    }
   );
+
+  [
+    "login-email",
+    "login-pass",
+    "reg-name",
+    "reg-mobile",
+    "reg-email",
+    "reg-pass",
+    "reg-confirm-pass"
+  ].forEach((id) => {
+    $(id)?.addEventListener("input", updateSubmitButtons);
+    $(id)?.addEventListener("change", updateSubmitButtons);
+  });
+  registerForm?.querySelector('input[type="checkbox"]')
+    ?.addEventListener("change", updateSubmitButtons);
+  updateSubmitButtons();
 
 
   // ============================================================
@@ -918,6 +973,7 @@ function normalizeMobile(value) {
         // in case user returns to Login.
         if ($("login-email")) {
           $("login-email").value = email;
+          updateSubmitButtons();
         }
 
         pendingSignup = {

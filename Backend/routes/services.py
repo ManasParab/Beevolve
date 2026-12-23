@@ -9,7 +9,7 @@ import psycopg
 
 from config import settings
 from database import get_db
-from routes.auth import get_current_user_id
+from routes.auth import get_current_user, require_verified_email
 from security import (
     TokenError,
     _decode_jwt,
@@ -67,9 +67,11 @@ def require_active_service(service_slug: str):
     """FastAPI dependency enforcing authenticated user + active PostgreSQL subscription."""
 
     def _dependency(
-        user_id: str = Depends(get_current_user_id),
+        user: dict = Depends(get_current_user),
         conn: psycopg.Connection = Depends(get_db),
     ) -> str:
+        user = require_verified_email(user)
+        user_id = str(user["id"])
         sub = user_has_active_service(conn, user_id, service_slug)
         if not sub:
             raise HTTPException(
@@ -107,10 +109,11 @@ def verify_service_grant_cookie(request: Request, user_id: str, service_slug: st
 @router.post("/{service_slug}/launch")
 def create_service_launch_link(
     service_slug: str,
-    user_id: str = Depends(get_current_user_id),
+    user: dict = Depends(require_verified_email),
     conn: psycopg.Connection = Depends(get_db),
 ):
     """Issue a short-lived, single-use, user-bound encrypted launch URL for an entitled user."""
+    user_id = str(user["id"])
     if service_slug not in SERVICE_ENTITLEMENTS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown service.")
 
@@ -151,10 +154,11 @@ def create_service_launch_link(
 @router.get("/access/{encrypted_token}")
 def consume_service_launch_link(
     encrypted_token: str,
-    user_id: str = Depends(get_current_user_id),
+    user: dict = Depends(require_verified_email),
     conn: psycopg.Connection = Depends(get_db),
 ):
     """Decrypt, verify user binding, consume one-time JTI, set HttpOnly service grant, and redirect."""
+    user_id = str(user["id"])
     try:
         payload = decrypt_service_launch_token(encrypted_token, ttl_seconds=120)
     except TokenError as exc:

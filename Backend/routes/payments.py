@@ -15,7 +15,7 @@ from config import settings
 from database import get_db
 from invoice_outbox import enqueue_invoice
 from paid_access import guard_checkout
-from routes.auth import get_current_user_id
+from routes.auth import get_current_user_id, require_verified_email
 
 router = APIRouter(prefix="/api/payments", tags=["Payments"])
 logger = logging.getLogger(__name__)
@@ -50,10 +50,11 @@ def _as_date(value: date | str | None) -> date | None:
 @router.post("/create-order")
 def create_order(
     data: OrderRequest,
-    user_id: str = Depends(get_current_user_id),
+    user: dict = Depends(require_verified_email),
     conn: psycopg.Connection = Depends(get_db),
 ):
     """Create a Razorpay one-time order from PostgreSQL plan/coupon pricing and record it."""
+    user_id = str(user["id"])
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

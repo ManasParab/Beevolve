@@ -168,10 +168,38 @@
     .catalog-actions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;align-items:stretch;margin-top:auto;padding-top:16px}.plan{display:flex;flex-direction:column}.catalog-actions>a,.catalog-actions>button{width:100%;justify-content:center;text-align:center}@media(max-width:450px){.catalog-actions{grid-auto-flow:row}}
     .catalog-actions .buy-service,.catalog-secondary{min-height:44px;margin:0}
     .catalog-secondary{display:inline-flex;align-items:center;padding:0 14px;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;text-decoration:none}
+    .catalog-secondary.disabled{opacity:.52;cursor:not-allowed;filter:saturate(.45)}
     .catalog-summary{display:grid;gap:6px;margin-top:12px;color:var(--text-muted);font-size:13px}
     .catalog-summary strong{color:var(--text)}
     .catalog-summary .catalog-subscribed{color:#78d6a0}
     .catalog-price-caption{display:block;font-size:12px;color:var(--text-muted);margin-bottom:5px}
+    .email-verification-banner{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:22px;padding:16px 18px;border:1px solid var(--amber-deep);border-radius:10px;background:rgba(232,163,61,.09);color:var(--text)}
+    .email-verification-banner p{margin:0;color:var(--amber-light);font-size:13px;line-height:1.55}
+    .email-verification-banner button{flex:0 0 auto;border:1px solid var(--amber-deep);border-radius:7px;padding:9px 13px;background:var(--amber);color:#17120c;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+    .email-verification-banner[hidden]{display:none}
+    @media(max-width:560px){.email-verification-banner{align-items:flex-start;flex-direction:column}}
+    .profile-dialog{width:min(460px,calc(100% - 32px));border:1px solid var(--border);border-radius:14px;padding:28px;background:var(--surface);color:var(--text);box-shadow:0 24px 80px rgba(0,0,0,.6)}
+    .profile-dialog::backdrop{background:rgba(0,0,0,.72);backdrop-filter:blur(4px)}
+    .dialog-header{display:flex;justify-content:space-between;align-items:start;gap:20px;margin-bottom:22px}
+    .dialog-header h2{font:600 26px 'Fraunces',serif}
+    .dialog-close{border:0;background:transparent;color:var(--text-muted);font-size:24px;cursor:pointer}
+    .profile-form{display:grid;gap:16px}
+    .profile-form label,.profile-otp-field{display:grid;gap:7px;color:var(--text-muted);font-size:12px}
+    .profile-form input,.profile-otp-field input{width:100%;border:1px solid var(--border);border-radius:7px;padding:11px 12px;background:var(--panel);color:var(--text);font:13px 'Inter',sans-serif}
+    .profile-form input:focus,.profile-otp-field input:focus{outline:2px solid var(--amber-deep);outline-offset:1px}
+    .profile-field-hint{font-size:11px;color:var(--text-faint);margin-top:2px}
+    .dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
+    .dialog-actions button{border:1px solid var(--border);border-radius:7px;padding:10px 14px;background:var(--surface-2);color:var(--text);cursor:pointer;font:inherit}
+    .dialog-actions button:disabled{opacity:.6;cursor:not-allowed}
+    .dialog-actions .save-profile{border-color:var(--amber-deep);background:var(--amber);color:#17120c;font-weight:700}
+    .profile-message{min-height:18px;color:var(--text-muted);font-size:12px;line-height:1.5}
+    .profile-message.success{color:var(--success)}.profile-message.error{color:var(--error)}.profile-message.info{color:var(--amber-light)}
+    .profile-otp-input{text-transform:uppercase;font-family:'IBM Plex Mono',monospace !important;font-size:16px !important;letter-spacing:.26em;font-weight:600}
+    .profile-otp-links{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:12px}
+    .profile-link-btn{border:0;background:transparent;padding:0;color:var(--amber);font:inherit;font-weight:600;cursor:pointer}
+    .profile-link-btn:disabled{color:var(--text-faint);cursor:not-allowed}
+    .profile-dialog{margin:auto;max-height:calc(100vh - 32px);overflow:auto}
+    .buy-service:disabled{opacity:.52;cursor:not-allowed;filter:saturate(.45);transform:none;box-shadow:none}
   </style>
 </head>
 
@@ -196,6 +224,11 @@
       <p class="subscriptions-lede">
         Choose a service and review its available payment options.
       </p>
+
+      <aside id="email-verification-banner" class="email-verification-banner" role="status" hidden>
+        <p>Your email address is not verified. Please verify your email to access all services.</p>
+        <button id="services-verify-email" type="button">Verify Email</button>
+      </aside>
 
       <div class="plans">
         <!-- Resume Architect -->
@@ -300,6 +333,31 @@
     </section>
   </main>
 
+  <dialog id="email-verification-dialog" class="profile-dialog" aria-labelledby="email-verification-title">
+    <div class="dialog-header">
+      <div>
+        <div class="eyebrow">Email verification</div>
+        <h2 id="email-verification-title">Verify your email</h2>
+      </div>
+      <button id="close-email-verification" class="dialog-close" type="button" aria-label="Close dialog">×</button>
+    </div>
+    <p class="profile-field-hint">Enter the 6-character code sent to <strong id="account-verification-email"></strong>.</p>
+    <form id="account-email-otp-form" class="profile-form" autocomplete="off">
+      <label class="profile-otp-field" for="account-email-otp-code">
+        6-character verification code
+        <input id="account-email-otp-code" class="profile-otp-input" maxlength="6" minlength="6" autocomplete="one-time-code" required>
+      </label>
+      <div class="profile-otp-links">
+        <button id="account-email-otp-resend" class="profile-link-btn" type="button">Resend code</button>
+      </div>
+      <p id="account-email-otp-message" class="profile-message" role="status"></p>
+      <div class="dialog-actions">
+        <button id="cancel-email-verification" type="button">Cancel</button>
+        <button id="verify-account-email-otp" class="save-profile" type="submit">Verify Email</button>
+      </div>
+    </form>
+  </dialog>
+
   <script>
     const API_BASE =
       window.BEEVOLVE_API_BASE ||
@@ -307,10 +365,131 @@
         ? `http://${window.location.hostname || "127.0.0.1"}:8000`
         : window.location.origin);
 
+    let emailVerified = true;
+    let currentEmail = "";
+    let currentUserId = "";
+    let accountOtpTimer = null;
+    const verificationBanner = document.getElementById("email-verification-banner");
+    const verificationDialog = document.getElementById("email-verification-dialog");
+    const accountOtpInput = document.getElementById("account-email-otp-code");
+    const accountOtpResendBtn = document.getElementById("account-email-otp-resend");
+    const accountOtpMessage = document.getElementById("account-email-otp-message");
+
+    function setVerificationMessage(text, type = "info") {
+      accountOtpMessage.textContent = text || "";
+      accountOtpMessage.className = text ? `profile-message ${type}` : "profile-message";
+    }
+
+    async function verificationApi(path, body) {
+      const response = await fetch(`${API_BASE}${path}`, {
+        method: "POST",
+        credentials: "include",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(result.detail || result.message || "Email verification request failed.");
+        error.status = response.status;
+        throw error;
+      }
+      return result;
+    }
+
+    function setAccountOtpCooldown(seconds = 60) {
+      window.clearInterval(accountOtpTimer);
+      let remaining = seconds;
+      accountOtpResendBtn.disabled = true;
+      accountOtpResendBtn.textContent = `Resend code in ${remaining}s`;
+      accountOtpTimer = window.setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          window.clearInterval(accountOtpTimer);
+          accountOtpResendBtn.disabled = false;
+          accountOtpResendBtn.textContent = "Resend code";
+          return;
+        }
+        accountOtpResendBtn.textContent = `Resend code in ${remaining}s`;
+      }, 1000);
+    }
+
+    async function sendAccountVerificationOtp() {
+      accountOtpResendBtn.disabled = true;
+      accountOtpResendBtn.textContent = "Sending…";
+      try {
+        const result = await verificationApi("/api/auth/email-otp/send", {email: currentEmail, user_id: currentUserId});
+        setVerificationMessage(result.message || "Verification code sent.", "success");
+        setAccountOtpCooldown();
+      } catch (error) {
+        accountOtpResendBtn.disabled = false;
+        accountOtpResendBtn.textContent = "Resend code";
+        if (error.status === 429) {
+          setVerificationMessage(`${error.message} Enter the code already sent, or resend it when the wait ends.`, "info");
+          setAccountOtpCooldown();
+        } else {
+          setVerificationMessage(error.message || "Unable to send verification code.", "error");
+        }
+      }
+    }
+
+    async function openAccountVerification() {
+      if (emailVerified || !currentEmail) return;
+      document.getElementById("account-verification-email").textContent = currentEmail;
+      accountOtpInput.value = "";
+      setVerificationMessage("");
+      if (!verificationDialog.open) verificationDialog.showModal();
+      await sendAccountVerificationOtp();
+    }
+
+    document.getElementById("services-verify-email").addEventListener("click", openAccountVerification);
+    document.getElementById("close-email-verification").addEventListener("click", () => verificationDialog.close());
+    document.getElementById("cancel-email-verification").addEventListener("click", () => verificationDialog.close());
+    verificationDialog.addEventListener("close", () => window.clearInterval(accountOtpTimer));
+    accountOtpInput.addEventListener("input", event => {
+      event.target.value = event.target.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 6);
+    });
+    accountOtpResendBtn.addEventListener("click", sendAccountVerificationOtp);
+    document.getElementById("account-email-otp-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const code = accountOtpInput.value.trim().toUpperCase();
+      if (!/^[A-Z0-9]{6}$/.test(code)) {
+        setVerificationMessage("Please enter the 6-character verification code.", "error");
+        return;
+      }
+      const verifyButton = document.getElementById("verify-account-email-otp");
+      verifyButton.disabled = true;
+      setVerificationMessage("Verifying code…", "info");
+      try {
+        await verificationApi("/api/auth/email-otp/verify", {email: currentEmail, user_id: currentUserId, code});
+        emailVerified = true;
+        verificationBanner.hidden = true;
+        window.clearInterval(accountOtpTimer);
+        verificationDialog.close();
+        window.location.reload();
+      } catch (error) {
+        setVerificationMessage(error.message || "Verification failed.", "error");
+      } finally {
+        verifyButton.disabled = false;
+      }
+    });
 
     async function loadPlansFromDatabase() {
       const cards = Array.from(document.querySelectorAll(".plan"));
       try {
+        const authResponse = await fetch(`${API_BASE}/api/auth/me`, {
+          credentials: "include",
+          cache: "no-store"
+        });
+        if (authResponse.ok) {
+          const auth = await authResponse.json();
+          if (auth.authenticated) {
+            emailVerified = auth.user?.email_verified === true;
+            currentEmail = auth.user?.email || "";
+            currentUserId = auth.user?.id || "";
+          }
+        }
+        verificationBanner.hidden = emailVerified;
+
         const response = await fetch(`${API_BASE}/api/subscriptions/plans`, {
           cache: "no-store"
         });
@@ -437,10 +616,16 @@
             button.dataset.manage = productId;
             button.textContent = "Manage Subscription";
             if (!ongoing) {
-              const renew = document.createElement("a");
-              renew.href = `dashboard.html?manage=${encodeURIComponent(productId)}&action=renew`;
+              const renew = document.createElement(emailVerified ? "a" : "span");
+              if (emailVerified) {
+                renew.href = `dashboard.html?manage=${encodeURIComponent(productId)}&action=renew`;
+              } else {
+                renew.className = "catalog-secondary disabled";
+                renew.setAttribute("aria-disabled", "true");
+                renew.title = "Please verify your email address before purchasing a service.";
+              }
               renew.textContent = "Renew Manually";
-              renew.className = "catalog-secondary";
+              if (emailVerified) renew.className = "catalog-secondary";
               actions.append(renew);
             }
           } else if (last?.order_status === "pending") {
@@ -455,9 +640,10 @@
             button.textContent = "Purchase Service";
           }
           button.dataset.planId = oneTimePlan.plan_id;
-          button.disabled = false;
+          button.disabled = !emailVerified && !button.dataset.manage;
         });
       } catch (error) {
+        verificationBanner.hidden = true;
         cards.forEach(card => {
           const priceEl = card.querySelector(".plan-price");
           const button = card.querySelector(".buy-service");
@@ -471,7 +657,7 @@
 
     document.addEventListener("click", event => {
       const button = event.target.closest(".buy-service");
-      if (!button || !button.dataset.planId) return;
+      if (!button || button.disabled || !button.dataset.planId) return;
       if (button.dataset.manage) {
         window.location.href = `dashboard.html?manage=${encodeURIComponent(button.dataset.manage)}`;
         return;
