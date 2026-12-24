@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from config import settings
 from database import open_connection
 from invoice_outbox import enqueue_invoice
+from credit_purchases import fulfill_credit_capture
 
 router = APIRouter(prefix="/api/webhooks", tags=["Webhooks"])
 logger = logging.getLogger(__name__)
@@ -97,7 +98,8 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT o.amount, o.currency, o.checkout_razorpay_mode
+                SELECT o.amount, o.currency, o.checkout_razorpay_mode,
+                       EXISTS (SELECT 1 FROM public.ai_credit_purchases p WHERE p.order_id = o.id) AS credit_purchase
                   FROM public.orders o
                  WHERE o.provider_order_id = %s AND o.payment_provider = 'razorpay'
                    AND o.checkout_subscription_id IS NULL
@@ -118,6 +120,11 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
                 or order["currency"] != payment["currency"]
             ):
                 raise RuntimeError("Razorpay capture does not match the local order")
+            if order.get("credit_purchase"):
+                if not fulfill_credit_capture(conn, payment):
+                    raise RuntimeError("Credit order could not be resolved")
+                enqueue_invoice(conn, payment, credit_purchase=True)
+                return
             cur.execute(
                 """SELECT public.apply_payment_success(
                      %s::text, %s::text, %s::text, %s::integer, %s::boolean
@@ -193,7 +200,7 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
             if cur.fetchone():
                 # A browser verification or another event already applied the charge.
                 # Enqueue is independently idempotent and can recover a failed enqueue.
-                enqueue_invoice(conn, payment, recurring=True)
+                enqueue_invoice(conn, payment, recurring=True, cycle=subscription)
                 return
             cur.execute(
                 """
@@ -215,7 +222,7 @@ def dispatch_event(conn: psycopg.Connection, event_type: str, payload: dict[str,
                 ),
             )
 
-        enqueue_invoice(conn, payment, recurring=True)
+        enqueue_invoice(conn, payment, recurring=True, cycle=subscription)
 
     elif event_type in {
         "subscription.authenticated",

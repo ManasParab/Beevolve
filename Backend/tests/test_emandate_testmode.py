@@ -7,6 +7,23 @@ from database import open_connection
 from routes import subscriptions, webhooks
 
 
+def _insert_mock_plan(cur, plan_id):
+    """Give each test its own plan without changing the seeded catalog."""
+    cur.execute(
+        """
+        INSERT INTO public.mst_plan
+            (id, product_id, plan_interval, duration_days, amount, currency, status)
+        SELECT %s, id, 'monthly', 30, 500, 'INR', 'inactive'
+          FROM public.mst_product WHERE slug = 'career-roadmap'
+        RETURNING id, amount, currency
+        """,
+        (plan_id,),
+    )
+    plan = cur.fetchone()
+    assert plan is not None
+    return plan
+
+
 def test_emandate_test_mode_does_not_record_payment():
     from config import settings
     if "postgres:test@" in settings.database_url:
@@ -15,6 +32,7 @@ def test_emandate_test_mode_does_not_record_payment():
     conn = open_connection()
     user_id = str(uuid.uuid4())
     order_id = str(uuid.uuid4())
+    plan_id = str(uuid.uuid4())
     sub_prov = "sub_test_" + order_id[:8]
     pay_prov = "pay_test_" + order_id[:8]
 
@@ -27,11 +45,7 @@ def test_emandate_test_mode_does_not_record_payment():
                 """,
                 (user_id, f"em_{user_id[:8]}@test.local"),
             )
-            cur.execute(
-                "SELECT id, amount, currency FROM public.mst_plan WHERE provider_plan_id_test IS NOT NULL LIMIT 1"
-            )
-            plan = cur.fetchone()
-            assert plan is not None
+            plan = _insert_mock_plan(cur, plan_id)
             cur.execute(
                 """
                 INSERT INTO public.orders
@@ -107,6 +121,7 @@ def test_emandate_test_mode_does_not_record_payment():
             cur.execute("DELETE FROM public.subscriptions WHERE order_id = %s", (order_id,))
             cur.execute("DELETE FROM public.order_items WHERE order_id = %s", (order_id,))
             cur.execute("DELETE FROM public.orders WHERE id = %s", (order_id,))
+            cur.execute("DELETE FROM public.mst_plan WHERE id = %s", (plan_id,))
             cur.execute("DELETE FROM public.users WHERE id = %s", (user_id,))
         conn.commit()
         conn.close()
@@ -133,12 +148,23 @@ def test_recurring_webhooks_end_to_end():
     conn = open_connection()
     user_id = str(uuid.uuid4())
     order_id = str(uuid.uuid4())
+    plan_id = str(uuid.uuid4())
     sub_prov = "sub_wh_" + order_id[:8]
     pay1 = "pay_wh1_" + order_id[:8]
     pay2 = "pay_wh2_" + order_id[:8]
     evt1 = "evt_wh1_" + order_id[:8]
     evt2 = "evt_wh2_" + order_id[:8]
     evt_act = "evt_act_" + order_id[:8]
+    evt_pending = "evt_pending_" + order_id[:8]
+    evt_failed = "evt_failed_" + order_id[:8]
+    evt_cancel = "evt_cancel_" + order_id[:8]
+    evt_retry_replay = evt2 + "_again"
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    first_end = int((now + timedelta(days=30)).timestamp())
+    retry_end = int((now + timedelta(days=60)).timestamp())
+    first_paid = int(now.timestamp())
+    retry_paid = int((now + timedelta(days=30)).timestamp())
 
     def _send_webhook(event_id: str, payload: dict, *, provider_status="captured"):
         raw = json.dumps(payload).encode("utf-8")
@@ -147,7 +173,7 @@ def test_recurring_webhooks_end_to_end():
         sub = entities.get("subscription", {}).get("entity", {})
         payment = entities.get("payment", {}).get("entity", {})
         with patch.object(webhooks, "_capture_client") as mock_provider, patch.dict(
-            "os.environ", {"ZOHO_INVOICING_ENABLED": "true"}
+            "os.environ", {"BEEVOLVE_INVOICES_ENABLED": "true"}
         ):
             mock_provider.return_value.payment.fetch.return_value = {
                 **payment, "status": provider_status, "subscription_id": sub.get("id"),
@@ -172,10 +198,7 @@ def test_recurring_webhooks_end_to_end():
                 """,
                 (user_id, f"wh_{user_id[:8]}@test.local"),
             )
-            cur.execute(
-                "SELECT id, amount, currency FROM public.mst_plan WHERE provider_plan_id_test IS NOT NULL LIMIT 1"
-            )
-            plan = cur.fetchone()
+            plan = _insert_mock_plan(cur, plan_id)
             cur.execute(
                 """
                 INSERT INTO public.orders
@@ -195,8 +218,8 @@ def test_recurring_webhooks_end_to_end():
         cycle_one = {
             "event": "subscription.charged",
             "payload": {
-                "subscription": {"entity": {"id": sub_prov, "notes": {"order_id": order_id}, "current_end": 1800000000, "charge_at": 1800000000}},
-                "payment": {"entity": {"id": pay1, "order_id": "ord_c1", "status": "captured", "amount": plan["amount"], "currency": plan["currency"], "method": "upi", "created_at": 1796000000}},
+                "subscription": {"entity": {"id": sub_prov, "notes": {"order_id": order_id}, "current_end": first_end, "charge_at": first_end}},
+                "payment": {"entity": {"id": pay1, "order_id": "ord_c1", "status": "captured", "amount": plan["amount"], "currency": plan["currency"], "method": "upi", "created_at": first_paid}},
             },
         }
         assert _send_webhook(evt1, cycle_one, provider_status="authorized").status_code == 500
@@ -216,20 +239,62 @@ def test_recurring_webhooks_end_to_end():
 
         assert _send_webhook(evt1 + "_again", cycle_one).json()["status"] == "processed"
 
+        product = conn.execute("SELECT product_id FROM public.mst_plan WHERE id = %s", (plan_id,)).fetchone()["product_id"]
+        assert subscriptions.get_my_subscriptions(user_id, conn)["subscriptions"][0]["access_status"] == "active"
+        assert subscriptions.check_product_access(product, user_id, conn)["has_access"]
+        conn.commit()
+
+        failure = _send_webhook(evt_failed, {
+            "event": "payment.failed", "payload": {"payment": {"entity": {"order_id": "order_failed_retry"}}},
+        })
+        assert failure.status_code == 200
+        assert _send_webhook(evt_pending, {
+            "event": "subscription.pending",
+            "payload": {"subscription": {"entity": {"id": sub_prov, "status": "pending"}}},
+        }).status_code == 200
+        pending = subscriptions.get_my_subscriptions(user_id, conn)["subscriptions"][0]
+        assert (pending["access_status"], pending["auth_status"], pending["auto_renew"]) == ("active", "pending", False)
+        conn.execute("UPDATE public.subscriptions SET starts_at = now() - interval '31 days', expires_at = now() - interval '1 second' WHERE order_id = %s", (order_id,))
+        conn.commit()
+        expired = subscriptions.get_my_subscriptions(user_id, conn)["subscriptions"][0]
+        assert (expired["access_status"], expired["subscription_status"], expired["auth_status"]) == ("expired", "active", "pending")
+        assert not subscriptions.check_product_access(product, user_id, conn)["has_access"]
+        assert not expired["provider_confirmed_next_payment"]
+        charge_at = int((datetime.now(timezone.utc) + timedelta(days=1)).timestamp())
+        with patch.object(subscriptions, "client") as provider:
+            remote = {"id": sub_prov, "status": "pending", "charge_at": charge_at,
+                      "notes": {"order_id": order_id}}
+            provider.subscription.fetch.return_value = remote
+            confirmed = subscriptions.get_my_subscriptions(user_id, conn)["subscriptions"][0]
+            assert confirmed["provider_confirmed_next_payment"]
+            assert int(datetime.fromisoformat(confirmed["next_charge_at"]).timestamp()) == charge_at
+            provider.subscription.fetch.return_value = {**remote, "notes": {"order_id": "wrong"}}
+            assert not subscriptions.get_my_subscriptions(user_id, conn)["subscriptions"][0]["provider_confirmed_next_payment"]
+        conn.commit()
+
         # 2. Cycle 2 renewal subscription.charged webhook
-        r2 = _send_webhook(evt2, {
+        retry = {
             "event": "subscription.charged",
             "payload": {
-                "subscription": {"entity": {"id": sub_prov, "notes": {"order_id": order_id}, "current_end": 1802600000, "charge_at": 1802600000}},
-                "payment": {"entity": {"id": pay2, "order_id": "ord_c2", "status": "captured", "amount": plan["amount"], "currency": plan["currency"], "method": "emandate", "created_at": 1798600000}},
+                "subscription": {"entity": {"id": sub_prov, "notes": {"order_id": order_id}, "current_end": retry_end, "charge_at": retry_end}},
+                "payment": {"entity": {"id": pay2, "order_id": "ord_c2", "status": "captured", "amount": plan["amount"], "currency": plan["currency"], "method": "emandate", "created_at": retry_paid}},
             },
-        })
+        }
+        r2 = _send_webhook(evt2, retry)
         assert r2.status_code == 200 and r2.json()["status"] == "processed"
+
+        assert _send_webhook(evt2, retry).json()["status"] == "duplicate"
+        assert _send_webhook(evt_retry_replay, retry).json()["status"] == "processed"
+        renewed = subscriptions.get_my_subscriptions(user_id, conn)["subscriptions"][0]
+        assert (renewed["access_status"], renewed["auth_status"], renewed["auto_renew"]) == ("active", "active", True)
+        assert int(datetime.fromisoformat(renewed["expires_at"]).timestamp()) == retry_end
+        assert subscriptions.check_product_access(product, user_id, conn)["has_access"]
+        conn.commit()
 
         # 3. subscription.activated webhook
         r3 = _send_webhook(evt_act, {
             "event": "subscription.activated",
-            "payload": {"subscription": {"entity": {"id": sub_prov, "status": "active", "charge_at": 1802600000}}},
+            "payload": {"subscription": {"entity": {"id": sub_prov, "status": "active", "charge_at": retry_end}}},
         })
         assert r3.status_code == 200 and r3.json()["status"] == "processed"
 
@@ -244,20 +309,37 @@ def test_recurring_webhooks_end_to_end():
         history = subscriptions.get_purchase_history(user_id, conn)["history"]
         assert {entry["payment_id"] for entry in history} == {pay1, pay2}
         assert {entry["invoice_state"] for entry in history} == {"queued"}
+        from invoice_worker import process_one
+        conn.commit()
+        with patch.dict("os.environ", {"BEEVOLVE_INVOICE_EMAIL_ENABLED": "false"}):
+            assert process_one(conn)
+            assert process_one(conn)
+        invoices = subscriptions.list_service_invoices(history[0]["product_id"], user_id, conn)["invoices"]
+        assert len({invoice["invoice_number"] for invoice in invoices}) == 2
+        assert all(invoice["pdf_available"] and invoice["recurring"] for invoice in invoices)
         product_id = history[0]["product_id"]
         assert len(subscriptions.list_service_invoices(product_id, user_id, conn)["invoices"]) == 2
         assert subscriptions.list_service_invoices(uuid.uuid4(), user_id, conn)["invoices"] == []
         assert subscriptions.list_service_invoices(product_id, str(uuid.uuid4()), conn)["invoices"] == []
         assert subscriptions.get_purchase_history(str(uuid.uuid4()), conn)["history"] == []
+        assert _send_webhook(evt_cancel, {
+            "event": "subscription.cancelled",
+            "payload": {"subscription": {"entity": {"id": sub_prov, "status": "cancelled"}}},
+        }).status_code == 200
+        cancelled = subscriptions.get_my_subscriptions(user_id, conn)["subscriptions"][0]
+        assert (cancelled["access_status"], cancelled["auth_status"], cancelled["auto_renew"]) == ("active", "cancelled", False)
+        assert cancelled["expires_at"] == renewed["expires_at"]
+        assert not cancelled["provider_confirmed_next_payment"]
     finally:
         conn.rollback()
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM public.webhook_events WHERE event_id IN (%s, %s, %s, %s)", (evt1, evt2, evt_act, evt1 + "_again"))
+            cur.execute("DELETE FROM public.webhook_events WHERE event_id = ANY(%s)", ([evt1, evt2, evt_act, evt1 + "_again", evt_pending, evt_failed, evt_cancel, evt_retry_replay],))
             cur.execute("DELETE FROM public.invoice_outbox WHERE order_id = %s", (order_id,))
             cur.execute("DELETE FROM public.subscription_payments WHERE provider_payment_id IN (%s, %s)", (pay1, pay2))
             cur.execute("DELETE FROM public.subscriptions WHERE order_id = %s", (order_id,))
             cur.execute("DELETE FROM public.order_items WHERE order_id = %s", (order_id,))
             cur.execute("DELETE FROM public.orders WHERE id = %s", (order_id,))
+            cur.execute("DELETE FROM public.mst_plan WHERE id = %s", (plan_id,))
             cur.execute("DELETE FROM public.users WHERE id = %s", (user_id,))
         conn.commit()
         conn.close()

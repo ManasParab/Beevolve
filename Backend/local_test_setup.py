@@ -24,6 +24,7 @@ MIGRATIONS = (
     "Backend/migrations/11_autopay_expires_at.sql", "Backend/migrations/12_ai_credits_tracking.sql",
     "Backend/migrations/13_paid_access_lifecycle.sql", "Backend/migrations/14_invoice_number.sql",
     "Backend/migrations/15_test_manual_plan_variants.sql", "Backend/migrations/16_subscription_notifications.sql",
+    "Backend/migrations/17_internal_invoices.sql", "Backend/migrations/18_ai_credit_purchases.sql",
 )
 
 

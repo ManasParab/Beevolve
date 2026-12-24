@@ -665,7 +665,7 @@ def verify_subscription(
                 ),
             )
         _set_autopay_schedule(conn, order_uuid, subscription)
-        enqueue_invoice(conn, payment, recurring=True)
+        enqueue_invoice(conn, payment, recurring=True, cycle=subscription)
         conn.commit()
         return {
             "success": True,
@@ -809,7 +809,9 @@ def get_purchase_history(
                    COALESCE(sp.payment_status, o.payment_status) AS payment_status,
                    COALESCE(sp.amount, oi.amount) AS amount, o.currency,
                    COALESCE(sp.payment_date, inv.paid_date::timestamptz) AS payment_date,
-                   inv.id AS invoice_id, inv.state AS invoice_state,
+                   inv.id AS invoice_id, inv.state AS invoice_state, COALESCE(inv.invoice_number, inv.zoho_invoice_number) AS invoice_number,
+                   (inv.invoice_pdf IS NOT NULL OR (inv.zoho_invoice_id IS NOT NULL AND inv.zoho_payment_id IS NOT NULL
+                        AND inv.step = 'email')) AS invoice_pdf_available,
                    (inv.id IS NOT NULL OR (sp.id IS NULL AND o.signature_verified
                       AND o.payment_status = 'credited' AND o.provider_payment_id IS NOT NULL)) AS verified_paid
               FROM public.orders o
@@ -838,13 +840,13 @@ def list_service_invoices(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT q.id, q.zoho_invoice_number AS invoice_number, q.paid_date,
-                   q.amount, q.currency, q.state, q.step, q.customer_name, q.service_name,
+            SELECT q.id, COALESCE(q.invoice_number, q.zoho_invoice_number) AS invoice_number, q.paid_date,
+                   q.amount, q.currency, q.state, q.step, q.customer_name, q.service_name, q.email_state,
                    q.provider_payment_id AS payment_reference,
                    (SELECT max(s.expires_at) FROM public.subscriptions s WHERE s.order_id = o.id
                      AND s.provider_subscription_id IS NULL) AS access_valid_until,
-                   (q.zoho_invoice_id IS NOT NULL AND q.zoho_payment_id IS NOT NULL
-                     AND q.step = 'email') AS pdf_available,
+                   (q.invoice_pdf IS NOT NULL OR (q.zoho_invoice_id IS NOT NULL AND q.zoho_payment_id IS NOT NULL
+                     AND q.step = 'email')) AS pdf_available,
                    EXISTS (SELECT 1 FROM public.subscriptions s
                            JOIN public.subscription_payments sp ON sp.subscription_id = s.id
                            WHERE s.order_id = o.id AND sp.provider_payment_id = q.provider_payment_id)
@@ -872,13 +874,18 @@ def download_invoice(
 ):
     with conn.cursor() as cur:
         cur.execute(
-            """SELECT inv.zoho_invoice_id, inv.zoho_organization_id
+            """SELECT inv.zoho_invoice_id, inv.zoho_organization_id, inv.invoice_number, inv.invoice_pdf
                  FROM public.invoice_outbox inv JOIN public.orders o ON o.id = inv.order_id
                 WHERE inv.id = %s AND o.user_id = %s AND inv.provider_mode = %s
-                  AND inv.step = 'email' AND inv.zoho_payment_id IS NOT NULL""",
+                  AND (inv.invoice_pdf IS NOT NULL OR (inv.step = 'email' AND inv.zoho_payment_id IS NOT NULL))""",
             (invoice_id, user_id, settings.razorpay_mode),
         )
         invoice = cur.fetchone()
+    if invoice and invoice["invoice_pdf"]:
+        return Response(bytes(invoice["invoice_pdf"]), media_type="application/pdf", headers={
+            "Content-Disposition": f'{("inline" if inline else "attachment")}; filename="{invoice["invoice_number"]}.pdf"',
+            "Cache-Control": "private, no-store",
+        })
     if not invoice or settings.razorpay_mode != "test":
         raise HTTPException(404, "Paid invoice unavailable.")
     provider_id = str(invoice["zoho_invoice_id"] or "")
@@ -920,7 +927,7 @@ def get_my_subscriptions(
             SELECT s.id, s.product_id, s.plan_id, s.order_id,
                    s.subscription_status, s.starts_at, s.expires_at,
                    s.auto_renew, s.provider_subscription_id,
-                   s.auth_status, s.next_charge_at, s.autopay_expires_at, s.created_date,
+                   s.auth_status, s.next_charge_at, s.autopay_expires_at, s.created_date, s.status,
                    pl.plan_interval, pl.duration_days, COALESCE(o.amount, pl.amount) AS amount, pl.currency,
                    pr.slug AS product_slug, pr.name AS product_name,
                    pr.category AS product_category
@@ -936,7 +943,14 @@ def get_my_subscriptions(
         rows = cur.fetchall()
 
     subscriptions = []
+    now = datetime.now(timezone.utc)
     for row in rows:
+        access_status = "unavailable"
+        if row.get("status", "active") == "active" and row["subscription_status"] in {"active", "expired"}:
+            if row["expires_at"] and row["expires_at"] <= now:
+                access_status = "expired"
+            elif row["subscription_status"] == "active" and (not row["starts_at"] or row["starts_at"] <= now):
+                access_status = "active"
         autopay_expires = row.get("autopay_expires_at")
         if autopay_expires is None and row.get("auto_renew") and row.get("starts_at"):
             autopay_expires = row["starts_at"] + timedelta(days=int(row.get("duration_days") or 30) * 12)
@@ -948,6 +962,8 @@ def get_my_subscriptions(
                 "plan_id": str(row["plan_id"]),
                 "order_id": str(row["order_id"]),
                 "subscription_status": row["subscription_status"],
+                "access_status": access_status,
+                "provider_confirmed_next_payment": False,
                 "starts_at": row["starts_at"].isoformat() if row["starts_at"] else None,
                 "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
                 "auto_renew": bool(row["auto_renew"]),
@@ -981,17 +997,19 @@ def get_my_subscriptions(
     # as confirmed when the current provider record agrees with this order.
     if client is not None:
         for item in subscriptions:
-            if not item["auto_renew"] or not item["provider_subscription_id"] or not item["next_charge_at"]:
+            if not item["provider_subscription_id"]:
                 continue
-            item["provider_confirmed_next_payment"] = False
+            expected_status = "pending" if item["auth_status"] == "pending" else "active"
+            if expected_status == "active" and not item["auto_renew"]:
+                continue
             try:
                 remote = client.subscription.fetch(item["provider_subscription_id"], timeout=3)
                 notes = remote.get("notes")
                 if (remote.get("id") == item["provider_subscription_id"]
-                    and remote.get("status") == "active" and type(remote.get("charge_at")) is int
+                    and remote.get("status") == expected_status and type(remote.get("charge_at")) is int
                     and isinstance(notes, dict) and notes.get("order_id") == item["order_id"]):
                     charge = epoch_to_dt(remote["charge_at"])
-                    if charge > datetime.now(timezone.utc):
+                    if charge > now:
                         item["next_charge_at"] = charge.isoformat()
                         item["provider_confirmed_next_payment"] = True
             except Exception:

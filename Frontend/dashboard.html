@@ -114,7 +114,72 @@
     .settings-facts{margin:12px 0;gap:11px 16px}
     .settings-actions button,.settings-download,.subscription-actions .profile-edit{min-height:40px}
     .subscription-dialog select{color-scheme:dark;background:var(--surface-2);color:var(--text);padding:8px 12px;border:1px solid var(--border);border-radius:7px;font:inherit}
+    .renewal-options{display:flex;flex-wrap:wrap;gap:8px;border:0;margin:12px 0;padding:0}
+    .renewal-options legend{color:var(--text-muted);font-size:13px;margin-bottom:6px}
+    .renewal-options label{display:flex;flex:1 1 130px;gap:8px;padding:9px;border:1px solid var(--border);border-radius:8px;cursor:pointer}
+    .renewal-options input{accent-color:var(--amber)}
+    .payment-history-entry{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px 12px;padding:8px 0}
+    .payment-history-entry+.payment-history-entry{margin-top:4px}
+    .payment-history-entry button{grid-column:1/-1;justify-self:start}
+    .payment-history-date,.payment-history-status{color:var(--text-muted);font-size:13px}
+    .payment-history-status.paid{color:#a2dfbb}
+    .renewal-dialog{color-scheme:dark;scrollbar-color:#6d5531 var(--surface);scrollbar-width:thin;max-height:calc(100dvh - 20px)}
+    .renewal-dialog .settings-note{padding:8px 10px;margin:9px 0}
+    .renewal-dialog .settings-facts{margin:9px 0}
+    .renewal-options{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;margin:8px 0}
+    .renewal-options label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;padding:7px 8px;font-size:13px}
+    .renewal-options label:has(input:checked){border-color:var(--amber);background:rgba(232,163,61,.08)}
+    .renewal-options label:has(input:disabled){color:var(--text-muted);cursor:not-allowed;opacity:.65}
+    .renewal-restriction{font-size:12px;color:var(--text-muted);margin:4px 0 8px}
+    #notification-items button strong,#notification-items button span{display:block}
+    #notification-items button strong{color:var(--text);margin-bottom:3px}
+    #notification-items .notification-manage{color:var(--amber-light);margin-top:5px;font-weight:600}
+    .renewal-dialog .renewal-total{padding-top:9px}
+    .renewal-dialog .renewal-total strong{font-size:21px}
+    .renewal-dialog .settings-description{margin:8px 0}
+    .renewal-dialog .settings-actions{margin-top:10px}
+    .renewal-dialog .settings-note[hidden]{display:none}
+    #notification-items .payment-notification-header,#notification-items .payment-notification-details{display:flex;align-items:center;gap:8px}
+    #notification-items .payment-notification-header svg{color:var(--amber);flex:none}
+    #notification-items .payment-notification-header strong,#notification-items .payment-notification-details strong{margin:0}
+    .payment-notification-unread{margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--amber);flex:none}
+    #notification-items .payment-notification-details{justify-content:space-between;flex-wrap:wrap;margin-top:5px;font-size:12px}
+    #notification-items .payment-notification>span:nth-child(2){margin-top:4px;font-size:12px}
   </style>
+<style>
+    .qa-credits{margin:0 0 20px;padding:18px 20px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+    .qa-credit-layout{display:flex;align-items:center;justify-content:space-between;gap:20px}
+    .qa-credits h2{font:600 22px/1.2 'Fraunces',serif;margin:0}
+    .qa-credit-tag{font-weight:600;color:var(--text-muted);font-family:inherit;font-size:11px;margin-left:6px;white-space:nowrap}
+    .qa-credit-balances{display:grid;grid-template-columns:minmax(110px,1fr) minmax(105px,1fr);gap:16px;margin:14px 0 0}
+    .qa-credit-balances dt,.qa-credit-meta,.qa-credit-ref,.qa-credits p{color:var(--text-muted);font-size:13px}
+    .qa-credit-balances dd{margin:2px 0 0;font-size:19px;font-weight:700}
+    .qa-credit-balances .qa-credit-purchased{color:var(--amber-light)}
+    .qa-credit-meter{appearance:none;display:block;width:100%;height:4px;margin-top:6px;border:0;border-radius:4px;background:var(--surface-2)}
+    .qa-credit-meter::-webkit-progress-bar{background:var(--surface-2);border-radius:4px}
+    .qa-credit-meter::-webkit-progress-value{background:var(--amber);border-radius:4px}
+    .qa-credit-meter::-moz-progress-bar{background:var(--amber);border-radius:4px}
+    .qa-credit-actions{display:grid;gap:7px;justify-items:end;flex-shrink:0}
+    .qa-credit-primary,.qa-credit-secondary{min-height:42px;padding:0 14px;border-radius:8px;cursor:pointer;font:inherit;font-size:14px;font-weight:700}
+    .qa-credit-primary{background:var(--amber);color:#17120c;border:1px solid var(--amber)}
+    .qa-credit-primary:hover{background:var(--amber-light)}
+    .qa-credit-primary:disabled{opacity:.5;cursor:default}
+    .qa-credit-secondary{background:transparent;color:var(--amber-light);border:1px solid var(--border)}
+    .qa-credit-link{background:none;border:0;padding:4px 0;color:var(--amber-light);font:inherit;font-size:13px;cursor:pointer}
+    .qa-credit-choice{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px;border:1px solid var(--border);border-radius:8px;cursor:pointer}
+    .qa-credit-choice:has(input:checked){border-color:var(--amber);background:rgba(232,163,61,.08)}
+    .qa-credit-choice input{accent-color:var(--amber);margin:0}
+    .qa-credit-choice small,.qa-credit-ref{display:block}
+    #qa-credit-options{display:grid;gap:8px;margin-top:14px}
+    .qa-credit-row{padding:14px 0;border-bottom:1px solid var(--border)}
+    .qa-credit-row-head{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
+    .qa-credit-ref{overflow-wrap:anywhere;margin:4px 0}
+    .qa-credit-paid{color:#a5d3ad}
+    .qa-credit-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:12px}
+    #qa-credit-feedback{position:fixed;z-index:30;right:16px;bottom:16px;max-width:min(360px,calc(100vw - 32px));padding:12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);box-shadow:0 8px 24px #0007;font-size:14px}
+    #qa-credit-feedback:empty,#qa-credit-status:empty,#qa-credit-history-status:empty,#qa-credit-eligibility:empty{display:none}
+    @media(max-width:520px){.qa-credits{padding:14px}.qa-credit-layout{gap:10px;align-items:flex-start;flex-direction:column}.qa-credit-balances{margin-top:10px}.qa-credit-actions{grid-template-columns:auto minmax(0,1fr);justify-items:start;align-items:center}.qa-credit-choice{gap:8px}}
+</style>
 </head>
 <body>
   <main class="dashboard">
@@ -147,6 +212,24 @@
       <div class="dashboard-main">
         <div class="eyebrow">Your career workspace</div>
         <section class="dashboard-card"><h1>Welcome back<span id="welcome-name">.</span></h1><p class="dashboard-intro">Your tools are ready. Pick up where you left off or add another service to your career plan.</p></section>
+        <section id="qa-ai-credits" class="qa-credits" hidden aria-labelledby="qa-credit-title">
+          <div class="qa-credit-layout">
+            <div>
+              <h2 id="qa-credit-title">AI Credits <small class="qa-credit-tag">QA only</small></h2>
+              <dl class="qa-credit-balances">
+                <div><dt>Daily credits</dt><dd id="qa-credit-daily"></dd>
+                  <progress id="qa-credit-meter" class="qa-credit-meter" aria-label="Daily credits remaining" hidden></progress>
+                </div>
+                <div><dt>Purchased credits</dt><dd id="qa-credit-purchased" class="qa-credit-purchased"></dd></div>
+              </dl>
+            </div>
+            <div class="qa-credit-actions">
+              <button id="qa-credit-buy" class="qa-credit-primary" type="button">Buy Credits</button>
+              <button id="qa-credit-history-open" class="qa-credit-link" type="button">Credit Purchase History</button>
+            </div>
+          </div>
+          <p id="qa-credit-eligibility"></p>
+        </section>
         <section class="subscriptions-section" aria-labelledby="subscriptions-title">
           <div class="section-heading">
             <h2 id="subscriptions-title">My subscriptions</h2>
@@ -165,6 +248,33 @@
       </div>
     </div>
   </main>
+
+  <div id="qa-credit-feedback" role="status"></div>
+
+  <dialog id="qa-credit-dialog" class="profile-dialog subscription-dialog" aria-labelledby="qa-credit-dialog-title">
+    <header class="subscription-dialog-heading">
+      <span class="settings-eyebrow">AI Credits</span><small class="qa-credit-tag">QA only</small>
+      <h2 id="qa-credit-dialog-title">Buy credits</h2>
+    </header>
+    <div id="qa-credit-options" role="radiogroup" aria-label="Credit package"></div>
+    <p id="qa-credit-status" class="settings-description" role="status"></p>
+    <div class="qa-credit-dialog-actions">
+      <button id="qa-credit-close" class="qa-credit-secondary" type="button">Cancel</button>
+      <button id="qa-credit-pay" class="qa-credit-primary" type="button">Continue to Test Checkout</button>
+    </div>
+  </dialog>
+
+  <dialog id="qa-credit-history-dialog" class="profile-dialog subscription-dialog" aria-labelledby="qa-credit-history-title">
+    <header class="subscription-dialog-heading">
+      <span class="settings-eyebrow">AI Credits</span><small class="qa-credit-tag">QA only</small>
+      <h2 id="qa-credit-history-title">Credit Purchase History</h2>
+    </header>
+    <div id="qa-credit-history"></div>
+    <p id="qa-credit-history-status" class="settings-description" role="status"></p>
+    <div class="qa-credit-dialog-actions">
+      <button id="qa-credit-history-close" class="qa-credit-secondary" type="button">Close</button>
+    </div>
+  </dialog>
 
   <dialog id="profile-dialog" class="profile-dialog">
     <div class="dialog-header">
@@ -321,35 +431,65 @@
         notificationCount.hidden = unread === 0;
         notificationCount.textContent = unread > 99 ? "99+" : unread;
         bell.setAttribute("aria-label", `Notifications, ${unread} unread`);
-        const previews = document.getElementById("reminder-demo");
-        if (previews) {
-          const demo = items.filter(item => item.simulated);
-          previews.replaceChildren();
-          previews.hidden = !demo.length;
-          if (demo.length) {
-            const title = document.createElement("h3");
-            title.textContent = "Demo preview";
-            title.className = "notification-demo-label";
-            previews.append(title);
-            for (const item of demo) {
-              const card = document.createElement("p");
-              card.className = item.message.includes("in 1 day") ? "expiry-warning urgent" : "expiry-warning";
-              card.textContent = item.message;
-              previews.append(card);
-            }
-          }
-        }
+        const reminderSummary = item => {
+          const text = item.message.replace(/^(?:QA simulation\.\s*|Simulated demo:\s*)/i, "");
+          const charge = text.match(/^(.+?): (?:your )?automatic payment of (.+?) (?:is scheduled for|on) (.+?)\.(?:\s|$)/i);
+          if (!charge) return {message: text};
+          const [, service, amount, schedule] = charge;
+          const when = schedule.replace(/\b(\d{1,2}):(\d{2}) IST\b/, (_, hour, minutes) =>
+            (Number(hour) % 12 || 12) + ":" + minutes + (Number(hour) < 12 ? " AM IST" : " PM IST"));
+          const time = schedule.match(/^(\d{1,2} \w{3} \d{4}) at (\d{1,2}):(\d{2}) IST$/);
+          const scheduledAt = time ? Date.parse(time[1] + " " + time[2] + ":" + time[3] + " GMT+0530") : NaN;
+          const hoursRemaining = scheduledAt - Date.now();
+          const timing = hoursRemaining > 0 && hoursRemaining <= 86400000
+            ? "renews within 24 hours" : "has a scheduled payment";
+          return {title: "Upcoming payment", message: "Your " + service + " subscription " + timing + ".",
+            amount: amount.replace(/^INR /, "₹"), when};
+        };
         notificationItems.replaceChildren();
         if (!items.length) notificationItems.textContent = "No notifications yet.";
         for (const item of items) {
           const button = document.createElement("button");
           button.type = "button";
           button.className = item.read_at ? "" : "unread";
-          button.textContent = item.message;
+          const summary = reminderSummary(item);
+          const message = document.createElement("span");
+          message.textContent = summary.message;
+          if (summary.title) {
+            button.classList.add("payment-notification");
+            const header = document.createElement("span");
+            header.className = "payment-notification-header";
+            header.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18m-14 5h4"/></svg>';
+            const title = document.createElement("strong");
+            title.textContent = summary.title;
+            header.append(title);
+            if (!item.read_at) {
+              const unread = document.createElement("span");
+              unread.className = "payment-notification-unread";
+              unread.setAttribute("aria-label", "Unread");
+              header.append(unread);
+            }
+            const details = document.createElement("span");
+            details.className = "payment-notification-details";
+            const amount = document.createElement("strong");
+            amount.textContent = summary.amount;
+            const date = document.createElement("span");
+            date.textContent = summary.when;
+            details.append(amount, date);
+            button.append(header, message, details);
+          } else {
+            button.append(message);
+          }
+          if (!item.simulated && item.product_id && summary.title) {
+            const action = document.createElement("span");
+            action.className = "notification-manage";
+            action.textContent = "Manage subscription →";
+            button.append(action);
+          }
           button.onclick = async () => {
             try {
               await api(`/api/notifications/read?notification_id=${encodeURIComponent(item.id)}`, {method:"POST"});
-              if (item.product_id) location.assign(`dashboard.html?manage=${encodeURIComponent(item.product_id)}`);
+              if (item.product_id && !item.simulated) location.assign(`dashboard.html?manage=${encodeURIComponent(item.product_id)}`);
               else await loadNotifications();
             } catch { notificationItems.textContent = "Could not update this notification. Try again."; }
           };
@@ -359,7 +499,7 @@
             group.className = "notification-demo-group";
             const label = document.createElement("p");
             label.className = "notification-demo-label";
-            label.textContent = "Demo preview";
+            label.textContent = "QA simulation";
             group.append(label);
             notificationItems.append(group);
           }
@@ -519,50 +659,87 @@
       style: "currency", currency: currency || "INR", maximumFractionDigits: 2
     }).format(amount / 100);
 
-    async function renewSubscription(item, expiry, billing = "manual", selectedPlanId = null) {
-      const {plans} = await api("/api/subscriptions/plans");
+    async function renewSubscription(item, expiry, {preview = false} = {}) {
+      const [{plans}, {history}] = await Promise.all([
+        api("/api/subscriptions/plans"), api("/api/subscriptions/history")
+      ]);
       const servicePlans = plans.filter(plan => plan.product_id === item.product_id);
-      const variants = servicePlans.filter(p => p.checkout_scope === "test");
-      const manual = variants.find(p => p.plan_id === selectedPlanId)
-        || variants.find(p => p.plan_interval === "monthly")
-        || servicePlans.find(p => !p.recurring_only && p.plan_interval !== "monthly")
-        || servicePlans.find(p => !p.recurring_only);
-      const monthly = servicePlans.find(p => p.autopay_enabled && p.recurring_only)
-        || servicePlans.find(p => p.autopay_enabled);
-      if (!manual || (billing === "auto" && !monthly)) throw new Error("This checkout option is currently unavailable.");
-      const expected = new Date(Math.max(Date.now(), Date.parse(expiry) || 0));
-      expected.setUTCDate(expected.getUTCDate() + manual.duration_days);
-      const query = new URLSearchParams({service: getSubscriptionName(item), plan_id: manual.plan_id, billing});
-      if (monthly) query.set("autopay_plan_id", monthly.plan_id);
-      const automatic = billing === "auto";
-      openSubscriptionDialog(`Renew ${getSubscriptionName(item)}`,
-        automatic ? "Razorpay will ask you to authorize scheduled monthly charges." :
-          "Any remaining paid days are preserved when you extend your access.",
-        [["Continue to Payment", () => { window.location.assign(`checkout.html?${query}`); }]],
-        automatic ? {
-          label: "Auto-Renewal", close: "Cancel",
-          facts: [["Monthly amount", subscriptionMoney(monthly.amount_paise, monthly.currency)], ["Billing cycles", monthly.billing_cycles]]
-        } : {
-          label: "Extend Your Access", close: "Cancel",
-          facts: [["Current expiry", expiry ? formatDate(expiry) : "Unavailable"],
-            ["Renewal duration", `${manual.duration_days} days`], ["Billing method", "Manual Renewal"]],
-          note: `Expected new expiry · ${formatDate(expected)}`,
-          total: subscriptionMoney(manual.amount_paise, manual.currency)
-        });
-      if (!automatic && variants.length > 1) {
-        const dialog = document.getElementById("subscription-dialog");
-        const label = document.createElement("label");
-        label.className = "settings-description";
-        label.textContent = "Renewal option ";
-        const select = document.createElement("select");
-        for (const plan of variants.sort((a,b) => a.duration_days - b.duration_days)) {
-          select.add(new Option(`${plan.duration_days} days · ${subscriptionMoney(plan.amount_paise, plan.currency)}`, plan.plan_id, false, plan.plan_id === manual.plan_id));
+      const manualPlans = servicePlans.filter(plan => !plan.recurring_only);
+      const variants = [30, 365].map(days => manualPlans.find(plan => plan.duration_days === days && plan.checkout_scope === "test")
+        || manualPlans.find(plan => plan.duration_days === days)).filter(Boolean);
+      const monthly = servicePlans.find(plan => plan.autopay_enabled && plan.recurring_only)
+        || servicePlans.find(plan => plan.autopay_enabled);
+      if (!variants.length) throw new Error("No manual renewal plans are currently available.");
+      const pending = history.some(row => row.product_id === item.product_id && row.order_status === "pending");
+      const accessRemaining = expiry ? Date.parse(expiry) > Date.now() : item.subscription_status === "active";
+      const blocked = accessRemaining && !preview
+        ? (expiry ? "AutoPay available after " + new Date(expiry).toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"}) + "."
+          : "AutoPay available after current access expires.")
+        : pending && !preview ? "Review your pending checkout in Payment History."
+        : !monthly ? "Monthly Subscription is currently unavailable for this service." : "";
+      let selected = blocked ? variants[0] : monthly;
+      let recurring = !blocked;
+      openSubscriptionDialog("Renew " + getSubscriptionName(item),
+        "",
+        preview ? [] : [["Continue to Payment", () => {
+          const query = new URLSearchParams({
+            service: getSubscriptionName(item),
+            plan_id: recurring ? variants[0].plan_id : selected.plan_id,
+            billing: recurring ? "auto" : "manual"
+          });
+          if (recurring) query.set("autopay_plan_id", selected.plan_id);
+          window.location.assign("checkout.html?" + query);
+        }]], {label:preview ? "QA preview · Renewal" : "Extend Your Access", close:preview ? "Close" : "Cancel",
+          facts:[["Current expiry", expiry ? formatDate(expiry) : "Unavailable"],
+            ["Renewal duration", ""]],
+          note:"Renewal summary", total:subscriptionMoney(selected.amount_paise, selected.currency)});
+      const dialog = document.getElementById("subscription-dialog");
+      const choices = document.createElement("fieldset");
+      choices.className = "renewal-options";
+      const legend = document.createElement("legend");
+      legend.textContent = "Billing method";
+      choices.append(legend);
+      const [, duration] = dialog.querySelectorAll(".settings-facts dd");
+      const expiryNote = dialog.querySelector(".settings-note span:last-child");
+      const total = dialog.querySelector(".renewal-total strong");
+      const summary = () => {
+        duration.textContent = recurring ? selected.billing_cycles + " monthly billing cycles" : selected.duration_days + " days";
+        total.textContent = subscriptionMoney(selected.amount_paise, selected.currency) + (recurring ? " / month" : "");
+        dialog.querySelector(".renewal-total span").textContent = recurring ? "Monthly payment" : "Total Payable";
+        dialog.querySelector(".renewal-total + p").textContent = recurring
+          ? "Automatically renews every month. Cancel anytime."
+          : "One-time payment. No automatic future charges.";
+        expiryNote.parentElement.hidden = recurring;
+        if (!recurring) {
+          const date = new Date(Math.max(Date.now(), Date.parse(expiry) || 0));
+          date.setUTCDate(date.getUTCDate() + selected.duration_days);
+          expiryNote.textContent = "Expected new expiry · " + formatDate(date);
         }
-        select.onchange = () => renewSubscription(item, expiry, billing, select.value);
-        label.append(select);
-        dialog.insertBefore(label, dialog.querySelector(".settings-facts"));
+      };
+      for (const [plan, auto] of [[monthly, true], ...variants.map(plan => [plan, false])]) {
+        const label = document.createElement("label");
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "renewal-plan";
+        radio.value = plan?.plan_id || "";
+        radio.disabled = auto && Boolean(blocked);
+        radio.checked = Boolean(plan && plan === selected && recurring === auto);
+        radio.onchange = () => { selected = plan; recurring = auto; summary(); };
+        const name = document.createElement("span");
+        name.textContent = auto ? "Monthly Subscription (AutoPay)" : plan.duration_days + (plan.duration_days === 365 ? "-day annual renewal" : "-day one-time renewal");
+        const price = document.createElement("strong");
+        price.textContent = plan ? subscriptionMoney(plan.amount_paise, plan.currency) + (auto ? " / month" : "") : "";
+        label.append(radio, name, price);
+        choices.append(label);
       }
-
+      if (blocked) {
+        const reason = document.createElement("p");
+        reason.className = "renewal-restriction";
+        reason.textContent = blocked;
+        dialog.insertBefore(reason, dialog.querySelector(".settings-facts"));
+      }
+      dialog.insertBefore(choices, blocked ? dialog.querySelector(".settings-facts").previousElementSibling : dialog.querySelector(".settings-facts"));
+      summary();
     }
 
     const isOfficialService = slug => ["resume-architect", "career-toolkit", "portfolio-review", "career-roadmap"].includes(slug);
@@ -577,9 +754,16 @@
       // If the API returns an object without a list, treat it as an empty result
       // rather than trying to render an unknown shape as a subscription.
       rows = rows.filter(item => item && typeof item === "object" && isOfficialService(item.mst_plan?.mst_product?.slug || item.product_slug));
-      const hasAccess = item => item.subscription_status === "active" &&
-        (!item.starts_at || Date.parse(item.starts_at) <= Date.now()) &&
+      const hasAccess = item => item.access_status === "active" &&
         (!item.expires_at || Date.parse(item.expires_at) > Date.now());
+      const isPendingRetry = item => item.auth_status === "pending";
+      const billingStatus = (item, agreements) => agreements.some(isPendingRetry)
+        ? "Retry pending" : agreements.some(a => a.auto_renew) ? "On"
+          : agreements.length ? "Review agreements" : item.auth_status === "cancelled" ? "Cancelled" : "Off";
+      const paymentLabel = (next, agreements) => next ? (isPendingRetry(next) ? "Next Retry" : "Next Payment")
+        : agreements.some(isPendingRetry) ? "Next Retry" : "Next Payment";
+      const paymentDate = (next, agreements) => next ? formatDate(next.next_charge_at)
+        : agreements.some(isPendingRetry) ? "Awaiting confirmation" : "Not Scheduled";
       const agreements = items => items.filter(item => item.provider_subscription_id &&
         (item.auto_renew || ["pending", "authenticated", "halted", "paused"].includes(item.auth_status)));
       const byProduct = new Map();
@@ -590,7 +774,7 @@
       const current = [...byProduct.values()].map(items => {
         const paid = items.filter(hasAccess);
         if (!paid.length) {
-          const expired = items.filter(row => row.expires_at && Date.parse(row.expires_at) <= Date.now())
+          const expired = items.filter(row => row.access_status === "expired" || (row.access_status === "active" && row.expires_at && Date.parse(row.expires_at) <= Date.now()))
             .sort((a,b) => Date.parse(b.expires_at) - Date.parse(a.expires_at))[0];
           return expired ? {item:expired, expiry:expired.expires_at, agreements:agreements(items), expired:true} : null;
         }
@@ -609,7 +793,7 @@
         ${current.length ? `<div class="subscription-grid">${current.map(({item, expiry, agreements, expired}, i) => {
           const next = agreements.filter(a => a.next_charge_at && a.provider_confirmed_next_payment).sort((a,b) => Date.parse(a.next_charge_at) - Date.parse(b.next_charge_at))[0];
           const days = Math.ceil((Date.parse(expiry) - Date.now()) / 86400000);
-          const auto = agreements.some(a => a.auto_renew);
+          const auto = agreements.some(a => a.auto_renew || isPendingRetry(a));
           const warning = !auto && !expired && days >= 1 && days <= 7;
           const slug = item.mst_plan?.mst_product?.slug;
           const launch = !expired && ["resume-architect", "career-toolkit"].includes(slug);
@@ -617,12 +801,12 @@
             <header class="subscription-heading"><h3>${escapeHtml(getSubscriptionName(item))}</h3><span class="subscription-badge ${expired ? "inactive" : "active"}">${expired ? "Expired" : "Active"}</span></header>
             <dl class="subscription-facts">
               <div><dt>Access Valid Until</dt><dd>${escapeHtml(expiry ? formatDate(expiry) : "No expiry recorded")}</dd></div>
-              <div><dt>Auto-Renewal</dt><dd>${agreements.some(a => a.auto_renew) ? "On" : agreements.length ? "Review agreements" : "Off"}</dd></div>
-              <div><dt>Next Payment</dt><dd>${next ? escapeHtml(formatDate(next.next_charge_at)) : "Not Scheduled"}</dd></div>
+              <div><dt>Auto-Renewal</dt><dd>${billingStatus(item, agreements)}</dd></div>
+              <div><dt>${paymentLabel(next, agreements)}</dt><dd>${escapeHtml(paymentDate(next, agreements))}</dd></div>
               <div><dt>Access Status</dt><dd>${expired ? "Expired" : "Available"}</dd></div>
             </dl>
             ${warning ? `<p class="expiry-warning ${days === 1 ? "urgent" : ""}">${days === 1 ? "Access expires within 1 day" : `Access expires in ${days} days`}</p>` : ""}
-            ${next?.provider_confirmed_next_payment ? `<p class="expiry-warning">Upcoming payment · ${escapeHtml(subscriptionMoney(next.mst_plan.amount,next.mst_plan.currency))} · ${escapeHtml(formatDate(next.next_charge_at))}</p>` : ""}
+            ${next?.provider_confirmed_next_payment ? `<p class="expiry-warning">${isPendingRetry(next) ? "Scheduled retry" : "Upcoming payment"} · ${escapeHtml(subscriptionMoney(next.mst_plan.amount,next.mst_plan.currency))} · ${escapeHtml(formatDate(next.next_charge_at))}</p>` : ""}
             <div class="subscription-actions">
               ${!agreements.length ? `<button class="profile-edit renew-access" data-index="${i}">${expired ? "Renew Subscription" : "Renew Manually"}</button>` : ""}
               <button class="profile-edit manage-access" data-index="${i}">Manage Subscription</button>
@@ -630,13 +814,13 @@
             </div>
           </article>`;
         }).join("")}</div>` : '<div class="subscription-message">No current services. <a href="subscriptions.html">Explore services</a></div>'}
-        <aside id="reminder-demo" hidden></aside>`;
+`;
       const manage = ({item, expiry, agreements}, mode) => {
         const name = getSubscriptionName(item);
         const actions = [];
         if (!agreements.length) {
-          actions.push(["Renew Manually", () => renewSubscription(item, expiry)]);
-          if (!hasAccess(item)) actions.push(["Enable Auto-Renewal", () => renewSubscription(item, expiry, "auto")]);
+          actions.push(["Renew Subscription", () => renewSubscription(item, expiry)]);
+
         }
         const openHistory = async () => {
           const {history} = await api("/api/subscriptions/history");
@@ -645,10 +829,25 @@
           const dialog = document.getElementById("subscription-dialog");
           for (const row of entries) {
             const entry = document.createElement("article");
-            entry.className = "subscription-history-row";
-            const status = row.verified_paid ? `Paid · ${subscriptionMoney(row.amount,row.currency)}` :
-              ({failed:"Payment Failed",cancelled:"Cancelled"}[row.order_status] || "Payment Pending");
-            entry.textContent = `${formatDate(row.payment_date || row.created_date)} · ${status}`;
+            entry.className = "payment-history-entry";
+            const date = document.createElement("span");
+            date.className = "payment-history-date";
+            date.textContent = formatDate(row.payment_date || row.created_date);
+            const status = document.createElement("span");
+            status.className = row.verified_paid ? "payment-history-status paid" : "payment-history-status";
+            status.textContent = row.verified_paid ? "Paid" :
+              ({failed:"Payment failed",cancelled:"Cancelled"}[row.order_status] || "Payment pending");
+            const amount = document.createElement("strong");
+            amount.textContent = subscriptionMoney(row.amount, row.currency);
+            entry.append(date, status, amount);
+            if (row.invoice_pdf_available) {
+              const download = document.createElement("a");
+              download.className = "profile-edit";
+              download.href = API_BASE + "/api/subscriptions/invoices/" + encodeURIComponent(row.invoice_id);
+              download.textContent = "Download Invoice PDF";
+              download.setAttribute("download", "");
+              entry.append(download);
+            }
             if (row.order_status === "pending" && row.checkout_subscription_id) {
               const button = document.createElement("button");
               button.className = "profile-edit";
@@ -690,17 +889,10 @@
                   label:"Paid invoice", href:download,
                   facts:[["Payment Status","Paid"],["Service",invoice.service_name],["Customer",invoice.customer_name],
                     ["Invoice Date",formatDate(invoice.paid_date)],["Billing Method",invoice.recurring ? "Monthly Subscription" : "One-Time Payment"],
-                    ["Total Paid",subscriptionMoney(invoice.amount,invoice.currency)],["Outstanding Balance",subscriptionMoney(0,invoice.currency)],
+                    ["Payment Reference",invoice.payment_reference || "Unavailable"],["Total Paid",subscriptionMoney(invoice.amount,invoice.currency)],["Outstanding Balance",subscriptionMoney(0,invoice.currency)],
                     ...(invoice.access_valid_until ? [["Access Valid Until",formatDate(invoice.access_valid_until)]] : [])]
                 });
-                const ref = document.createElement("details");
-                const summary = document.createElement("summary");
-                summary.textContent = "Payment reference";
-                const value = document.createElement("p");
-                value.textContent = invoice.payment_reference;
-                ref.append(summary, value);
-                const details = document.getElementById("subscription-dialog");
-                details.insertBefore(ref, details.querySelector(".settings-actions"));
+
               };
               const link = document.createElement("a");
               link.className = "profile-edit";
@@ -720,7 +912,7 @@
         const recurring = agreements[0];
         const billing = agreements.map((agreement, index) => [
           `Agreement ${index + 1} · ${agreement.provider_subscription_id}`,
-          `${subscriptionMoney(agreement.mst_plan.amount, agreement.mst_plan.currency)} monthly · ${agreement.provider_confirmed_next_payment && agreement.next_charge_at ? formatDate(agreement.next_charge_at) : "Not Scheduled"}`,
+          `${subscriptionMoney(agreement.mst_plan.amount, agreement.mst_plan.currency)} monthly · ${isPendingRetry(agreement) ? "Retry pending · " : ""}${paymentDate(agreement.provider_confirmed_next_payment ? agreement : null, [agreement])}`,
           agreement.auto_renew ? () => {
             openSubscriptionDialog("Turn Off Auto-Renewal", "Future charges for this agreement will stop. Your remaining access will stay available.", [
               ["Turn Off Auto-Renewal", async () => {
@@ -758,11 +950,11 @@
         openSubscriptionDialog(name, "", actions, {
           label:"Subscription Settings", active,
           facts:[["Access Valid Until", expiry ? formatDate(expiry) : "Unavailable"],
-            ["Auto-Renewal", agreements.some(a => a.auto_renew) ? "On" : agreements.length ? "Review agreements" : "Off"],
+            ["Auto-Renewal", billingStatus(item, agreements)],
             ["Billing Method", recurring ? "Monthly Auto-Renewal" : "Manual Renewal"],
             ["Billing Amount", recurring ? `${subscriptionMoney(recurring.mst_plan.amount, recurring.mst_plan.currency)} / month` :
               `${subscriptionMoney(item.mst_plan.amount, item.mst_plan.currency)} one time`],
-            ["Next Payment", next ? formatDate(next.next_charge_at) : "Not Scheduled"],
+            [paymentLabel(next, agreements), paymentDate(next, agreements)],
             ["Access Status", active ? "Available" : "Expired"],
             ...(Number.isInteger(recurring?.remaining_cycles) ? [["Remaining billing cycles", recurring.remaining_cycles]] : [])],
           note: agreements.length > 1 ? "Multiple agreements may result in multiple charges. Review each agreement below." : agreements.length ? "Manual renewal becomes available once all automatic billing agreements are closed." :
@@ -780,6 +972,12 @@
         catch (error) { openSubscriptionDialog("Renewal unavailable", error.message); }
         finally { button.disabled = false; }
       });
+      const qaPreview = new URLSearchParams(location.search).get("renewal-preview");
+      if (qaPreview === "true" && location.hostname === "127.0.0.1" && location.port === "5512") {
+        const item = current.find(entry => !entry.agreements.length)?.item;
+        if (item) renewSubscription(item, null, {preview:true})
+          .catch(error => openSubscriptionDialog("Renewal preview unavailable", error.message));
+      }
       const requested = new URLSearchParams(location.search).get("manage");
       if (requested) {
         const trigger = [...content.querySelectorAll(".manage-access")].find(b => current[b.dataset.index].item.product_id === requested);
@@ -1204,5 +1402,6 @@
       sidebarToggle.setAttribute("aria-label", collapsed ? "Open profile sidebar" : "Collapse profile sidebar");
     });
   </script>
+<script src="js/qa-ai-credits.js" defer></script>
 </body>
 </html>

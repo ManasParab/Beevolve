@@ -74,13 +74,22 @@
     .checkout-card .btn-primary{margin-top:13px}#pay-button,#retry-verification{min-height:40px}
     .back-link{margin-top:12px}
     @media(max-width:450px){.checkout{padding:12px}.checkout-card{padding:20px}.checkout-price{margin:17px 0}}
+    .service-benefits{margin:10px 0;color:var(--text-muted);font-size:13px;line-height:1.6}
+    #checkout-success{width:min(360px,calc(100% - 24px));padding:24px;text-align:center;color-scheme:dark}
+    #checkout-success h2{font:600 24px 'Fraunces',serif;margin:8px 0 4px}
+    .payment-success-icon{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#16352a;color:#9cdec0;font-weight:700}
+    .payment-success-facts{display:grid;gap:8px;text-align:left;margin:14px 0 0}
+    .payment-success-facts div{display:flex;justify-content:space-between;gap:10px}
+    .payment-success-facts div[hidden]{display:none}
+    .payment-success-facts dt{color:var(--text-muted);font-size:13px}
+    .payment-success-facts dd{margin:0;font-weight:600;text-align:right}
   </style>
 </head>
 <body>
   <main class="checkout"><section class="checkout-card">
     <div class="eyebrow">Secure checkout</div>
     <h1 id="service-name">Checkout</h1>
-    <p>Complete your Beevolve purchase.</p>
+    <p id="service-benefits" class="service-benefits" hidden></p>
     
 <div id="service-price" class="checkout-price">Loading price...</div>
 
@@ -108,7 +117,16 @@
 <p id="checkout-notice" class="checkout-notice" role="status" hidden></p>
 <button id="recover-autopay" class="btn-primary" type="button" hidden>Check existing AutoPay payment</button>
 <button id="retry-verification" class="btn-primary" type="button" hidden>Retry verification</button>
-<dialog id="checkout-success" aria-labelledby="checkout-success-title"><h2 id="checkout-success-title">Payment confirmed</h2><p id="checkout-success-copy"></p><a class="btn-primary" href="dashboard.html" autofocus>Return to dashboard</a></dialog>
+<dialog id="checkout-success" aria-labelledby="checkout-success-title">
+  <span class="payment-success-icon" aria-hidden="true">✓</span>
+  <h2 id="checkout-success-title">Payment confirmed</h2>
+  <p id="checkout-success-service"></p>
+  <dl class="payment-success-facts">
+    <div id="checkout-success-amount-row"><dt>Amount paid</dt><dd id="checkout-success-amount"></dd></div>
+    <div id="checkout-success-expiry-row"><dt>Access valid until</dt><dd id="checkout-success-expiry"></dd></div>
+  </dl>
+  <a class="btn-primary" href="dashboard.html" autofocus>Return to Dashboard</a>
+</dialog>
 
 <button id="pay-button" class="btn-primary" type="button" disabled>
   Continue to payment
@@ -117,6 +135,7 @@
 
     <a class="back-link" href="subscriptions.html" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg> Back to services</a>
   </section></main>
+  <script src="js/service-benefits.js?v=2"></script>
   <script>
     const API_BASE =
       window.BEEVOLVE_API_BASE ||
@@ -180,7 +199,7 @@
           || monthlyPlans.find(p => p.recurring_only && p.autopay_enabled)
           || monthlyPlans.find(p => p.autopay_enabled);
 
-        const variants = plans.filter(p => p.product_id === matched.product_id && p.checkout_scope === "test");
+        const variants = plans.filter(p => p.product_id === matched.product_id && p.checkout_scope === "test" && !p.recurring_only);
         const oneTime = variants.find(p => p.plan_interval === "monthly") || matched;
         const annual = variants.find(p => p.plan_interval === "annual");
         const annualRadio = document.getElementById("annual-billing");
@@ -199,13 +218,14 @@
         document.getElementById("manual-summary").textContent =
           `${money(oneTime.amount_paise, oneTime.currency)} for ${oneTime.duration_days} days`;
         document.getElementById("monthly-summary").textContent = autopayPlan
-          ? `${money(autopayPlan.amount_paise, autopayPlan.currency)} per month for ${autopayPlan.billing_cycles} billing cycles`
+          ? `${money(autopayPlan.amount_paise, autopayPlan.currency)} per month for ${autopayPlan.billing_cycles} billing cycles · Access renews monthly with each confirmed payment`
           : "Currently unavailable";
         document.getElementById("manual-billing").disabled = params.get("billing") === "auto" && Boolean(autopayPlan);
         service = matched.name;
         planId = matched.plan_id;
         autopayPlanId = autopayPlan ? autopayPlan.plan_id : null;
         document.getElementById("service-name").textContent = matched.name;
+        window.renderServiceDescription?.(document.getElementById("service-benefits"), matched.slug);
         const updateDisplayedPrice = () => {
           const useAutopay = Boolean(autopayCheckbox?.checked && autopayPlan);
           recoverAutoPay.hidden = !useAutopay;
@@ -227,7 +247,9 @@
         if (autopayCheckbox.disabled) {
           autopayCheckbox.checked = false;
         }
-        if (params.get("billing") === "auto" && !autopayCheckbox.disabled) autopayCheckbox.checked = true;
+        consent.checked = false;
+        const billing = params.get("billing");
+        if ((!billing || billing === "auto") && !autopayCheckbox.disabled) autopayCheckbox.checked = true;
         if (params.get("billing") === "manual") autopayCheckbox.disabled = true;
         if (params.get("billing") === "auto" && autopayCheckbox.disabled) {
           showNotice("Monthly Auto-Renewal is unavailable for this service.");
@@ -481,12 +503,16 @@
         }
         if (result.success) {
           retry.hidden = true;
-          const summary = [service];
-          if (endpoint.includes("/payments/")) {
-            summary.push(`Paid ${money(result.amount ?? selectedManualPlan.amount_paise, result.currency ?? selectedManualPlan.currency)}`);
+          document.getElementById("checkout-success-service").textContent = service;
+          const amount = endpoint.includes("/payments/")
+            ? money(result.amount ?? selectedManualPlan.amount_paise, result.currency ?? selectedManualPlan.currency)
+            : result.amount != null ? money(result.amount, result.currency) : "";
+          const expiry = result.expires_at
+            ? new Date(result.expires_at).toLocaleDateString("en-IN") : "";
+          for (const [field, value] of [["amount", amount], ["expiry", expiry]]) {
+            document.getElementById("checkout-success-" + field).textContent = value;
+            document.getElementById("checkout-success-" + field + "-row").hidden = !value;
           }
-          if (result.expires_at) summary.push(`Access valid until ${new Date(result.expires_at).toLocaleDateString("en-IN")}`);
-          document.getElementById("checkout-success-copy").textContent = summary.join(" · ");
           document.getElementById("checkout-success").showModal();
           return;
         }

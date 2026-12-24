@@ -172,6 +172,7 @@
     .catalog-summary strong{color:var(--text)}
     .catalog-summary .catalog-subscribed{color:#78d6a0}
     .catalog-price-caption{display:block;font-size:12px;color:var(--text-muted);margin-bottom:5px}
+    .service-benefits{margin:10px 0;color:var(--text-muted);font-size:13px;line-height:1.6}
   </style>
 </head>
 
@@ -300,6 +301,7 @@
     </section>
   </main>
 
+  <script src="js/service-benefits.js?v=2"></script>
   <script>
     const API_BASE =
       window.BEEVOLVE_API_BASE ||
@@ -368,7 +370,7 @@
             return;
           }
 
-          const oneTimePlan = productPlans.find(plan => plan.checkout_scope === "test" && plan.plan_interval === "monthly")
+          const oneTimePlan = productPlans.find(plan => !plan.recurring_only && plan.checkout_scope === "test" && plan.plan_interval === "monthly")
             || productPlans.find(plan => !plan.recurring_only && plan.plan_interval !== "monthly")
             || productPlans.find(plan => !plan.recurring_only);
           if (!oneTimePlan) {
@@ -376,6 +378,10 @@
             button.disabled = true;
             return;
           }
+          const description = card.querySelector("p") || document.createElement("p");
+          description.classList.add("service-benefits");
+          window.renderServiceDescription?.(description, oneTimePlan.slug);
+          priceEl.before(description);
           const formatted = new Intl.NumberFormat("en-IN", {style: "currency", currency: oneTimePlan.currency}).format(oneTimePlan.amount_paise / 100);
           priceEl.textContent = `${formatted} · Manual Renewal`;
           const productId = oneTimePlan.product_id;

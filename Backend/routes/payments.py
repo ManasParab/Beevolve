@@ -13,6 +13,7 @@ import razorpay
 
 from config import settings
 from database import get_db
+from credit_purchases import available as credit_available, fulfill_credit_capture, purchased_balance
 from invoice_outbox import enqueue_invoice
 from paid_access import guard_checkout
 from routes.auth import get_current_user_id
@@ -245,6 +246,12 @@ def create_order(
 
 
 def _fulfill_capture(conn, order, payment, *, signature_verified):
+    if order.get("credit_purchase"):
+        if not fulfill_credit_capture(conn, payment, signature_verified=signature_verified):
+            raise HTTPException(409, "Credit order could not be resolved.")
+        enqueue_invoice(conn, payment, credit_purchase=True)
+        conn.commit()
+        return {"success": True, "message": "AI credit payment verified.", "expires_at": None}
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -353,7 +360,8 @@ def verify_payment(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, provider_order_id, amount, payment_status, currency, checkout_razorpay_mode
+            SELECT id, provider_order_id, amount, payment_status, currency, checkout_razorpay_mode,
+                   EXISTS (SELECT 1 FROM public.ai_credit_purchases p WHERE p.order_id = orders.id) AS credit_purchase
               FROM public.orders
              WHERE provider_order_id = %s
                AND user_id = %s
@@ -418,3 +426,122 @@ def verify_payment(
         "success": False,
         "message": "Payment has not been captured.",
     }
+
+class CreditOrderRequest(BaseModel):
+    package_id: UUID
+    expected_amount: int = Field(gt=0)
+
+
+@router.get("/credits")
+def credit_summary(user_id: str = Depends(get_current_user_id), conn: psycopg.Connection = Depends(get_db)):
+    if not credit_available():
+        return {"available": False}
+    from routes.resume_architect import _fetch_ai_credit_usage, _fetch_plan_and_limits
+
+    plan = _fetch_plan_and_limits(conn, user_id)
+    daily_limit = int(plan["ai_audit_limit"]) if plan else None
+    daily_used = _fetch_ai_credit_usage(conn, user_id) if plan else None
+    packages = conn.execute("""
+        SELECT id, credits || ' AI Credits' AS name, credits, amount, currency FROM public.ai_credit_packages
+        WHERE active ORDER BY amount, id
+    """).fetchall()
+    history = conn.execute("""
+        SELECT o.provider_order_id, o.amount, o.currency, o.payment_status, o.order_status, o.created_date,
+               p.credits || ' AI Credits' AS package_name, p.credits, p.captured_at, p.captured_payment_id, q.id AS invoice_id,
+               q.invoice_number, q.invoice_pdf IS NOT NULL AS pdf_available
+          FROM public.ai_credit_purchases p JOIN public.orders o ON o.id = p.order_id
+          LEFT JOIN public.invoice_outbox q ON q.order_id = o.id AND q.provider_mode = 'test'
+            AND q.provider_payment_id = p.captured_payment_id
+         WHERE o.user_id = %s AND o.checkout_razorpay_mode = 'test'
+         ORDER BY o.created_date DESC LIMIT 30
+    """, (user_id,)).fetchall()
+    return {"available": True, "eligible": plan is not None, "daily_limit": daily_limit,
+            "daily_used": daily_used, "purchased": purchased_balance(conn, user_id, "test"),
+            "packages": packages, "history": history}
+
+
+@router.post("/credits/orders")
+def create_credit_order(data: CreditOrderRequest, user_id: str = Depends(get_current_user_id),
+                        conn: psycopg.Connection = Depends(get_db)):
+    if not credit_available():
+        raise HTTPException(404, "QA credit purchases are unavailable.")
+    from routes.resume_architect import _fetch_plan_and_limits
+
+    if not _fetch_plan_and_limits(conn, user_id):
+        raise HTTPException(403, "An active eligible AI service is required.")
+    if client is None:
+        raise HTTPException(503, "Payment service is currently unavailable.")
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                 (f"qa-credit-purchase:{user_id}",))
+    package = conn.execute("""
+        SELECT id, credits || ' AI Credits' AS name, credits, amount, currency FROM public.ai_credit_packages
+        WHERE id = %s AND active
+    """, (data.package_id,)).fetchone()
+    if not package or package["amount"] != data.expected_amount:
+        raise HTTPException(409, "This package changed. Reload to review the current price.")
+    pending = conn.execute("""
+        SELECT o.provider_order_id FROM public.orders o JOIN public.ai_credit_purchases p ON p.order_id = o.id
+        WHERE o.user_id = %s AND o.checkout_razorpay_mode = 'test'
+          AND o.order_status = 'pending' AND p.package_id = %s
+          AND o.amount = %s AND p.credits = %s
+        ORDER BY o.created_date DESC LIMIT 1
+    """, (user_id, data.package_id, package["amount"], package["credits"])).fetchone()
+    order_id = uuid.uuid4()
+    try:
+        if pending:
+            response = client.order.fetch(pending["provider_order_id"], timeout=6)
+        else:
+            response = client.order.create({
+                "amount": package["amount"], "currency": package["currency"], "receipt": str(order_id),
+                "notes": {"order_id": str(order_id), "purpose": "qa_ai_credit_topup"},
+            }, timeout=6)
+    except Exception as exc:
+        raise HTTPException(502, "Could not open the Test payment order.") from exc
+    if (not response.get("id") or response.get("amount") != package["amount"]
+            or response.get("currency") != package["currency"]
+            or (pending and response["id"] != pending["provider_order_id"])):
+        raise HTTPException(502, "Payment order details do not match the package.")
+    if pending and response.get("status") not in {"created", "attempted"}:
+        raise HTTPException(409, "Check the existing credit payment in purchase history.")
+    if not pending:
+        conn.execute("""
+            INSERT INTO public.orders (id, user_id, amount, currency, provider_order_id, checkout_razorpay_mode)
+            VALUES (%s, %s, %s, %s, %s, 'test')
+        """, (order_id, user_id, package["amount"], package["currency"], response["id"]))
+        conn.execute("""
+            INSERT INTO public.ai_credit_purchases (order_id, package_id, package_name, credits)
+            VALUES (%s, %s, %s, %s)
+        """, (order_id, package["id"], package["name"], package["credits"]))
+    conn.commit()
+    return {"id": response["id"], "amount": package["amount"], "currency": package["currency"],
+            "key_id": settings.razorpay_key_id}
+
+
+@router.post("/credits/recover/{provider_order_id}")
+def recover_credit_order(provider_order_id: str, user_id: str = Depends(get_current_user_id),
+                         conn: psycopg.Connection = Depends(get_db)):
+    if not credit_available():
+        raise HTTPException(404, "QA credit purchases are unavailable.")
+    order = conn.execute("""
+        SELECT o.id, o.amount, o.currency, p.captured_payment_id, true AS credit_purchase
+          FROM public.orders o JOIN public.ai_credit_purchases p ON p.order_id = o.id
+         WHERE o.user_id = %s AND o.provider_order_id = %s AND o.checkout_razorpay_mode = 'test'
+           AND o.payment_provider = 'razorpay'
+    """, (user_id, provider_order_id)).fetchone()
+    if not order:
+        raise HTTPException(404, "Credit order not found.")
+    if client is None:
+        raise HTTPException(503, "Payment service is currently unavailable.")
+    try:
+        response = client.order.fetch(provider_order_id, timeout=6)
+        if response.get("status") != "paid":
+            return {"success": False, "message": "Razorpay has not confirmed a captured payment."}
+        payments = client.order.payments(provider_order_id, timeout=6).get("items", [])
+    except Exception as exc:
+        raise HTTPException(502, "Could not check the existing payment.") from exc
+    captures = [payment for payment in payments if payment.get("status") == "captured"]
+    if (response.get("id") != provider_order_id or response.get("amount_paid") != order["amount"]
+            or response.get("currency") != order["currency"] or len(captures) != 1
+            or captures[0].get("order_id") != provider_order_id):
+        raise HTTPException(409, "The captured payment does not match this credit purchase.")
+    return _fulfill_capture(conn, order, captures[0], signature_verified=False)

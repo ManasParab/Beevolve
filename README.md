@@ -117,16 +117,8 @@ python -m local_test_setup invoice
 python -m local_test_setup reminders
 ```
 
-The last two are optional. For invoices set `ZOHO_INVOICING_ENABLED=true`
-before starting FastAPI and configure all five `ZOHO_TEST_*` variables from
-the example. Set `ZOHO_TEST_EMAIL_RECIPIENT` to an inbox you control
-and restart the worker after changing it. The worker sends the paid receipt and
-PDF only to this configured address. The invoice uses the purchaser name,
-Beevolve ownership, purchased service, and verified amount from PostgreSQL.
-Zoho Test contacts use the controlled address for email and PostgreSQL retains
-the actual purchaser email. The authenticated owner can view and download the
-paid invoice from Manage Subscription regardless of receipt email delivery.
-Legacy `ZOHO_*` names need to be mapped explicitly. Leave invoicing disabled if Zoho is unavailable.
+The last two are optional. See [Beevolve invoice automation](#beevolve-invoice-automation)
+for internal invoices and controlled Test email.
 The reminder command disables scheduled email. After creating and verifying a local Test customer, seed two labeled simulated
 notices without sending email:
 
@@ -167,6 +159,7 @@ or run each file in pgAdmin in this order:
 5. `Backend/migrations/14_invoice_number.sql`
 6. `Backend/migrations/15_test_manual_plan_variants.sql` for local Test pricing.
 7. `Backend/migrations/16_subscription_notifications.sql`
+8. `Backend/migrations/17_internal_invoices.sql`
 
 Migration 15 adds a scoped catalog column and local Test plan rows. Skip it on
 production databases. The checkout queries support databases without that
@@ -278,8 +271,7 @@ Use only Razorpay Test instruments:
 - Before release, finish Test verification of first recurring payment capture,
   genuine webhook signatures and processing, and automatic renewal. Synthetic
   webhook tests passed, but these provider flows remain pending.
-- Zoho Test Invoice is available with the optional worker described below. SMTP currently
-  handles authentication emails only.
+- Configure the internal invoice worker and SMTP separately if enabling invoice delivery.
 
 ### Local Google sign-in and password reset
 
@@ -291,48 +283,33 @@ the login page. The backend sends the reset link through its configured SMTP
 account, and the link opens under `FRONTEND_URL`.
 
 
-## Zoho Invoice automation (SCRUM-46)
+## Beevolve invoice automation
 
-Back up PostgreSQL and apply `database/09_zoho_invoice_outbox.sql` after the
-payment migrations. It starts empty and does not queue historical purchases.
-Apply `database/10_zoho_customer_contacts.sql` before restarting the worker.
-New jobs reuse one contact per Beevolve user, payment environment, and Zoho
-organization, even when the user's name or email changes. Historical contacts
-and invoices are left as they are. Receipts include a paid PDF and are sent
-only after Zoho confirms a zero balance.
-One-time Test checkout, contact mapping, and paid receipt delivery were
-verified against Zoho. Genuine Razorpay renewal webhook delivery and
-automatic renewal invoicing still need end-to-end testing. Zoho may add
-email elements through organization settings, so check the received PDF
-and receipt layout during acceptance testing.
-The feature is disabled by default and runs only in development with Razorpay
-Test credentials. Keep Live invoicing disabled.
+Back up PostgreSQL and apply `Backend/migrations/17_internal_invoices.sql` after
+migrations 09–16. The migration preserves existing invoice records and does
+not enqueue historical payments. Stop the old Zoho worker before rollout.
+Existing paid Zoho PDFs are still available under the original organization
+when the legacy Zoho credentials are configured. Previously unfinished Zoho
+jobs are retained for review and the internal worker does not process them.
 
-Configure the `ZOHO_TEST_*` placeholders in `Backend/.env.example` privately in
-`Backend/.env`. Use a dedicated Zoho Invoice India organization, an offline
-OAuth refresh token with Contacts create, Invoices create/read and Customer
-Payments create access, and a controlled email address. Confirm the sender,
-INR currency, and zero-tax test configuration. Test email goes only to
-`ZOHO_TEST_EMAIL_RECIPIENT`. The purchaser's actual email stays in PostgreSQL.
+Set `BEEVOLVE_INVOICES_ENABLED=true` for both FastAPI and the worker. From
+`Backend` run `python -m invoice_worker` or add `--once` to drain ready jobs.
+The worker stores a numbered PDF in PostgreSQL for each verified INR capture,
+including each recurring charge. Customers can download it from **Manage
+Subscription → Payment History** or **Invoices**. Failed payments and mandate-only
+authorizations produce no invoice.
 
-Set `ZOHO_INVOICING_ENABLED=true`, restart FastAPI, and from `Backend` run
-`uv run python -m invoice_worker` or add `--once` to drain ready steps.
-Verify a new captured Test purchase produces one outbox row with a Zoho
-invoice ID, payment ID and `done` status. Replay its verification and verify
-there is still one invoice, one payment and one email. A captured renewal
-has its own payment reference and invoice. A ₹0 mandate does not queue one.
+For email, set `BEEVOLVE_INVOICE_EMAIL_ENABLED=true` and configure the same SMTP
+settings used by authentication. In development with Razorpay Test keys, set
+`BEEVOLVE_TEST_INVOICE_RECIPIENT` to a single inbox you control. In production
+with Live keys, email is addressed to the purchaser's verified registered
+address, provided it still matches the invoice snapshot. The PDF identifies
+the purchaser even when a controlled Test address receives the email.
 
-Definite temporary rejections are retried with backoff. An `uncertain` job
-may have completed its last write at Zoho. Before requeuing it, inspect the
-contact or invoice and payment reference, or the invoice's email history.
-Record a confirmed result and advance the completed step. Requeue the same
-step only after confirming that no write occurred. Jobs in `review` need
-configuration or data validation before retrying. Do not change a job's Zoho
-organization after it has started.
-For an uncertain contact creation, verify the contact in Zoho before filling
-its ID in `zoho_customer_contacts` and requeuing the job. Clear an unresolved
-contact reservation only after confirming that the original write did not
-occur and cannot still complete.
+Replaying a verified payment reuses its outbox record. Explicit temporary SMTP
+rejections retry with backoff. If SMTP delivery is uncertain, the worker holds
+the email for review. Check the SMTP provider or recipient using the invoice
+number before requeuing. The invoice PDF remains available during email failures.
 
 ## Authentication implemented
 

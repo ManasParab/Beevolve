@@ -229,7 +229,9 @@ def _issue_session_tokens(
     return access_token, raw_refresh, expires_in
 
 
-def _send_smtp_email(to_email: str, subject: str, body_text: str) -> None:
+def _send_smtp_email(to_email: str, subject: str, body_text: str, *, body_html: str | None = None,
+                     inline_logo: bytes | None = None, pdf_attachment: tuple[str, bytes] | None = None,
+                     message_id: str | None = None) -> None:
     if not settings.smtp_username or not settings.smtp_password:
         raise RuntimeError("Gmail SMTP credentials are missing.")
 
@@ -241,7 +243,19 @@ def _send_smtp_email(to_email: str, subject: str, body_text: str) -> None:
         else settings.smtp_username
     )
     message["To"] = to_email
+    if message_id:
+        message["Message-ID"] = message_id
     message.set_content(body_text)
+    if body_html is not None:
+        message.add_alternative(body_html, subtype="html")
+        if inline_logo is not None:
+            message.get_payload()[-1].add_related(
+                inline_logo, maintype="image", subtype="png", cid="<beevolve-logo>"
+            )
+
+    if pdf_attachment:
+        filename, content = pdf_attachment
+        message.add_attachment(content, maintype="application", subtype="pdf", filename=filename)
 
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20) as server:
         server.ehlo()
