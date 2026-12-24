@@ -647,3 +647,60 @@
 .verify-link-muted:hover{
   color: var(--text);
 }
+
+/* ---------- shared subscription & profile dialogs ---------- */
+.profile-dialog{margin:auto;width:min(460px,calc(100% - 32px));max-height:calc(100vh - 32px);overflow:auto;border:1px solid var(--border);border-radius:14px;padding:28px;background:var(--surface);color:var(--text);box-shadow:0 24px 80px rgba(0,0,0,.6)}
+.profile-dialog::backdrop{background:rgba(0,0,0,.72);backdrop-filter:blur(4px)}
+.dialog-close{border:0;background:transparent;color:var(--text-muted);font-size:24px;cursor:pointer}
+.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
+.dialog-actions button{border:1px solid var(--border);border-radius:7px;padding:10px 14px;background:var(--surface-2);color:var(--text);cursor:pointer;font:inherit}
+.dialog-actions button:disabled{opacity:.6;cursor:not-allowed}
+.dialog-actions .save-profile{border-color:var(--amber-deep);background:var(--amber);color:#17120c;font-weight:700}
+.profile-message{min-height:18px;color:var(--text-muted);font-size:12px;line-height:1.5}
+.profile-message.success{color:var(--success)}
+.profile-message.error{color:var(--error)}
+.profile-message.info{color:var(--amber-light)}
+.subscription-badge{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:5px 9px;border:1px solid var(--border);border-radius:999px;font:10px 'IBM Plex Mono',monospace;text-transform:uppercase;letter-spacing:.06em}
+.subscription-badge.active{color:var(--success);border-color:rgba(74,222,128,.35);background:rgba(74,222,128,.08)}
+.subscription-badge.pending{color:var(--amber-light);border-color:var(--amber-deep);background:rgba(232,163,61,.08)}
+.subscription-badge.inactive{color:var(--text-muted)}
+.subscription-actions{display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:12px}
+.subscription-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
+.subscription-facts dt,.subscription-note,.subscription-history-row p{font-size:12px;color:var(--text-muted)}
+.subscription-facts dd{margin:5px 0 0;font-size:14px}
+.subscription-history-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--border);margin-top:9px;flex-wrap:wrap}
+.subscription-history-row p{margin-top:4px;overflow-wrap:anywhere}
+.subscription-history-row .profile-edit{width:auto;margin:0;border:1px solid var(--border);border-radius:8px;padding:8px 14px;background:var(--surface-2);color:var(--text);cursor:pointer;font:inherit;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none}
+.subscription-history-row .profile-edit:hover{border-color:var(--amber);background:rgba(232,163,61,.12);color:var(--amber-light)}
+.subscription-dialog{width:min(540px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:22px;line-height:1.5}
+.subscription-dialog::backdrop{background:rgba(12,9,6,.68);backdrop-filter:none}
+body:has(.subscription-dialog[open]){overflow:hidden}
+#subscription-dialog .dialog-actions{flex-wrap:wrap}
+.subscription-dialog-heading{position:relative;padding:0 42px 16px 0;border-bottom:1px solid var(--border)}
+.subscription-dialog-heading h2{font:600 26px/1.18 'Fraunces',serif;margin:6px 0 0}
+.subscription-dialog-heading .subscription-badge{margin-top:10px;display:inline-flex}
+.subscription-dialog-heading .dialog-close{position:absolute;right:-8px;top:-8px;width:40px;height:40px;border-radius:8px}
+.settings-eyebrow{color:var(--amber);font-size:11px;font-weight:700;letter-spacing:.11em;text-transform:uppercase}
+.settings-description{color:var(--text-muted);margin:16px 0;font-size:14px}
+.settings-facts{gap:11px 16px;margin:12px 0}
+.settings-facts dd{font-weight:600;overflow-wrap:anywhere}
+.settings-note{display:flex;gap:10px;border:1px solid var(--border);border-radius:9px;background:var(--surface-2);padding:12px 14px;color:var(--text-muted);font-size:13px;margin:16px 0}
+.settings-note>span:first-child{color:var(--amber)}
+.settings-link{width:100%;min-height:56px;display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;text-align:left;background:transparent;color:var(--text);border:0;border-top:1px solid var(--border);font:inherit;cursor:pointer;padding:9px 0}
+.settings-link strong,.settings-link small,.settings-agreements small{display:block}
+.settings-link small,.settings-agreements small{color:var(--text-muted);font-size:12px}
+.settings-link:hover{color:var(--amber-light)}
+.settings-link-icon{font-size:18px;color:var(--amber)}
+.settings-agreements{border-top:1px solid var(--border);padding-top:14px;margin-top:8px}
+.settings-agreements>div{padding:10px 0;overflow-wrap:anywhere}
+.settings-stop{margin-top:10px;min-height:44px;padding:0 12px;border:1px solid var(--border);background:transparent;color:var(--text);border-radius:8px;font:inherit;cursor:pointer}
+.settings-actions{gap:12px;margin-top:18px}
+.settings-actions button,.settings-download,.subscription-actions .profile-edit{min-height:40px}
+.settings-error:empty{display:none}
+.renewal-total{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--border);padding-top:16px}
+.renewal-total strong{color:var(--amber);font:600 29px 'Fraunces',serif}
+.renewal-dialog .settings-actions{flex-direction:column-reverse}
+.settings-security{text-align:center;margin-top:12px;color:var(--text-muted);font-size:11px}
+.settings-download{display:inline-flex;align-items:center;padding:0 14px;border-radius:8px;background:var(--amber);color:#17120c;font-weight:700;text-decoration:none}
+.subscription-dialog select{color-scheme:dark;background:var(--surface-2);color:var(--text);padding:8px 12px;border:1px solid var(--border);border-radius:7px;font:inherit}
+@media(max-width:430px){.settings-facts{gap:12px}.settings-actions button{flex:1 1 auto}}

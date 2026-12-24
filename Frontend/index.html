@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/otp-twofold.css?v=1">
 </head>
 <body>
 
@@ -238,44 +239,9 @@
 
       <!-- VERIFY -->
       <div id="panel-verify" style="display:none;">
-        <div class="headline">
-          <div class="eyebrow">Email verification</div>
-          <h2>Enter OTP to verify your account</h2>
-          <p id="verify-subtitle">We've sent a 6-character code to <strong id="verify-email-display">your email</strong>.</p>
-        </div>
+        <div id="otp-twofold-signup"></div>
 
-        <form id="verify-otp-form" autocomplete="off">
-          <div class="field">
-            <label for="email-otp-code">6-character verification code</label>
-            <div class="input-wrap">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                <path d="M12 2 4 5.5v6.2c0 5.1 3.4 9.7 8 10.8 4.6-1.1 8-5.7 8-10.8V5.5L12 2Z"/>
-                <path d="m9 12 2 2 4-4"/>
-              </svg>
-              <input
-                type="text"
-                id="email-otp-code"
-                class="otp-input"
-                maxlength="6"
-                autocomplete="one-time-code"
-                inputmode="text"
-                placeholder="A7K29P"
-                required
-              >
-            </div>
-            <div class="hint" id="verify-otp-hint">Code expires in 10 minutes.</div>
-          </div>
-
-          <button type="submit" class="btn-primary" id="verify-email-otp-btn">
-            Verify &amp; continue
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <path d="M5 12h14M13 5l7 7-7 7"/>
-            </svg>
-          </button>
-        </form>
-
-        <div class="verify-actions-row">
-          <button type="button" class="verify-link-btn" id="verify-resend">Resend code</button>
+        <div class="verify-actions-row" style="justify-content:center; margin-top:16px;">
           <a href="#" class="verify-link-muted" id="verify-back-login">Back to sign in</a>
         </div>
       </div>
@@ -286,6 +252,8 @@
 
 </div>
 
+<script src="js/vendor/gsap.min.js"></script>
+<script src="js/otp-twofold.js?v=1"></script>
 <script src="js/auth.js"></script>
 </body>
 </html>

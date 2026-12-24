@@ -347,14 +347,10 @@ function normalizeMobile(value) {
 
 
   // ============================================================
-  // EMAIL OTP VERIFICATION (DIRECT FLOW)
+  // EMAIL OTP VERIFICATION (DIRECT FLOW + TWOFOLD ANIMATION)
   // ============================================================
 
-  const verifyOtpForm = $("verify-otp-form");
-  const verifyOtpInput = $("email-otp-code");
-  const verifyOtpBtn = $("verify-email-otp-btn");
-  const verifyEmailDisplay = $("verify-email-display");
-  const verifyResendBtn = $("verify-resend");
+  const otpSignupHost = $("otp-twofold-signup");
   const verifyBackLogin = $("verify-back-login");
 
   let pendingSignup = {
@@ -362,59 +358,96 @@ function normalizeMobile(value) {
     email: null,
     mobile: null
   };
-  let resendTimerId = null;
+  let lastVerifyResult = null;
+  let signupOtpWidget = null;
 
-  function startResendCooldown(seconds = 60) {
-    if (!verifyResendBtn) return;
-    window.clearInterval(resendTimerId);
-    let remaining = seconds;
-    verifyResendBtn.disabled = true;
-    verifyResendBtn.textContent = `Resend code in ${remaining}s`;
+  function finishSignupVerification() {
+    const result = lastVerifyResult;
+    lastVerifyResult = null;
+    if (result?.authenticated) {
+      window.location.href = "dashboard.html";
+      return;
+    }
+    setMode("login");
+    if ($("login-email")) {
+      $("login-email").value = pendingSignup.email || "";
+    }
+  }
 
-    resendTimerId = window.setInterval(() => {
-      remaining -= 1;
-      if (remaining <= 0) {
-        window.clearInterval(resendTimerId);
-        verifyResendBtn.disabled = false;
-        verifyResendBtn.textContent = "Resend code";
-        return;
-      }
-      verifyResendBtn.textContent = `Resend code in ${remaining}s`;
-    }, 1000);
+  function ensureSignupOtpWidget() {
+    if (signupOtpWidget || !otpSignupHost || !window.BeevolveOtpTwofold) {
+      return signupOtpWidget;
+    }
+    signupOtpWidget = window.BeevolveOtpTwofold.mount(otpSignupHost, {
+      badge: "Email verification",
+      title: "Enter OTP to verify your account",
+      verifiedTitle: "Email verified",
+      verifiedSubtitle: "Signing you into your Beevolve workspace…",
+      continueLabel: "Continue to workspace",
+      hint: "Code expires in 10 minutes.",
+      resendAfter: 60,
+      onVerify: async (code) => {
+        if (!pendingSignup.email || !pendingSignup.userId) {
+          return {
+            ok: false,
+            message: "Please create your account again."
+          };
+        }
+        try {
+          const result = await api("/api/auth/email-otp/verify", {
+            method: "POST",
+            body: JSON.stringify({
+              email: pendingSignup.email,
+              user_id: pendingSignup.userId,
+              code
+            })
+          });
+          lastVerifyResult = result;
+          return { ok: true };
+        } catch (error) {
+          if (!error.status) {
+            const netErr = new Error("Network error");
+            netErr.isNetwork = true;
+            throw netErr;
+          }
+          const msg = friendlyError(error);
+          const locked = error.status === 429 || /too many/i.test(msg);
+          return { ok: false, locked, message: msg };
+        }
+      },
+      onResend: async () => {
+        const sent = await sendEmailOtp({ silent: true, manageWidget: false });
+        if (!sent) {
+          throw new Error("Unable to send a new code.");
+        }
+      },
+      onVerified: () => finishSignupVerification(),
+      onContinue: () => finishSignupVerification()
+    });
+    return signupOtpWidget;
   }
 
   function showVerifyPanel({ userId, email, mobile, cooldownSeconds = 0 }) {
     pendingSignup = { userId, email, mobile };
+    lastVerifyResult = null;
 
     if (tabs) tabs.style.display = "none";
     if (panelLogin) panelLogin.style.display = "none";
     if (panelRegister) panelRegister.style.display = "none";
     if (panelVerify) panelVerify.style.display = "block";
-    if (verifyEmailDisplay) verifyEmailDisplay.textContent = email || "your email";
 
-    if (verifyOtpInput) {
-      verifyOtpInput.value = "";
-      verifyOtpInput.focus();
-    }
-
-    if (cooldownSeconds > 0) {
-      startResendCooldown(cooldownSeconds);
-    } else if (verifyResendBtn) {
-      window.clearInterval(resendTimerId);
-      verifyResendBtn.disabled = false;
-      verifyResendBtn.textContent = "Resend code";
-    }
+    const widget = ensureSignupOtpWidget();
+    widget?.reset({
+      destination: email || "your email",
+      cooldownSeconds,
+      focus: true
+    });
   }
 
-  async function sendEmailOtp({ silent = false } = {}) {
+  async function sendEmailOtp({ silent = false, manageWidget = true } = {}) {
     if (!pendingSignup.email || !pendingSignup.userId) {
       showMessage("Something went wrong. Please create your account again.", "error");
       return false;
-    }
-
-    if (verifyResendBtn) {
-      verifyResendBtn.disabled = true;
-      verifyResendBtn.textContent = "Sending code…";
     }
 
     try {
@@ -426,7 +459,9 @@ function normalizeMobile(value) {
         })
       });
 
-      startResendCooldown(60);
+      if (manageWidget && signupOtpWidget) {
+        signupOtpWidget.setCooldown(60);
+      }
 
       if (!silent) {
         showMessage(
@@ -435,96 +470,15 @@ function normalizeMobile(value) {
         );
       }
 
-      verifyOtpInput?.focus();
       return true;
     } catch (error) {
-      if (verifyResendBtn) {
-        verifyResendBtn.disabled = false;
-        verifyResendBtn.textContent = "Resend code";
-      }
       showMessage(friendlyError(error), "error");
       return false;
     }
   }
 
-  verifyOtpInput?.addEventListener("input", (event) => {
-    event.target.value = event.target.value
-      .replace(/[^a-zA-Z0-9]/g, "")
-      .toUpperCase()
-      .slice(0, 6);
-  });
-
-  async function verifyEmailOtp() {
-    const code = verifyOtpInput?.value.trim().toUpperCase();
-
-    if (!code) {
-      showMessage("Please enter the verification code.", "error");
-      verifyOtpInput?.focus();
-      return;
-    }
-
-    if (!/^[A-Z0-9]{6}$/.test(code)) {
-      showMessage("Please enter the 6-character verification code.", "error");
-      verifyOtpInput?.focus();
-      return;
-    }
-
-    if (!pendingSignup.email || !pendingSignup.userId) {
-      showMessage("Something went wrong. Please create your account again.", "error");
-      return;
-    }
-
-    const originalHtml = verifyOtpBtn?.innerHTML;
-    try {
-      if (verifyOtpBtn) {
-        verifyOtpBtn.disabled = true;
-        verifyOtpBtn.textContent = "Verifying & signing in…";
-      }
-
-      const result = await api("/api/auth/email-otp/verify", {
-        method: "POST",
-        body: JSON.stringify({
-          email: pendingSignup.email,
-          user_id: pendingSignup.userId,
-          code
-        })
-      });
-
-      window.clearInterval(resendTimerId);
-      showMessage(result.message || "Email verified! Signing you in…", "success");
-
-      setTimeout(() => {
-        if (result.authenticated) {
-          window.location.href = "dashboard.html";
-          return;
-        }
-        setMode("login");
-        if ($("login-email")) {
-          $("login-email").value = pendingSignup.email;
-        }
-      }, 450);
-    } catch (error) {
-      showMessage(friendlyError(error), "error");
-    } finally {
-      if (verifyOtpBtn) {
-        verifyOtpBtn.disabled = false;
-        if (originalHtml) verifyOtpBtn.innerHTML = originalHtml;
-      }
-    }
-  }
-
-  verifyOtpForm?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    await verifyEmailOtp();
-  });
-
-  verifyResendBtn?.addEventListener("click", async () => {
-    await sendEmailOtp();
-  });
-
   verifyBackLogin?.addEventListener("click", (event) => {
     event.preventDefault();
-    window.clearInterval(resendTimerId);
     setMode("login");
   });
 

@@ -5,8 +5,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>Beevolve - Services</title>
-  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/styles.css?v=2">
 
   <style>
     .subscriptions {
@@ -167,7 +168,9 @@
     }
     .catalog-actions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;align-items:stretch;margin-top:auto;padding-top:16px}.plan{display:flex;flex-direction:column}.catalog-actions>a,.catalog-actions>button{width:100%;justify-content:center;text-align:center}@media(max-width:450px){.catalog-actions{grid-auto-flow:row}}
     .catalog-actions .buy-service,.catalog-secondary{min-height:44px;margin:0}
-    .catalog-secondary{display:inline-flex;align-items:center;padding:0 14px;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;text-decoration:none}
+    .catalog-secondary{display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text);font:inherit;font-size:13px;text-decoration:none;cursor:pointer;transition:border-color .2s ease,background .2s ease,color .2s ease}
+    .catalog-secondary:hover:not(:disabled){border-color:var(--amber);background:rgba(232,163,61,.12);color:var(--amber-light)}
+    .catalog-secondary:disabled{opacity:.6;cursor:not-allowed}
     .catalog-summary{display:grid;gap:6px;margin-top:12px;color:var(--text-muted);font-size:13px}
     .catalog-summary strong{color:var(--text)}
     .catalog-summary .catalog-subscribed{color:#78d6a0}
@@ -300,12 +303,23 @@
     </section>
   </main>
 
+  <script src="js/subscription-manager.js?v=2"></script>
   <script>
     const API_BASE =
       window.BEEVOLVE_API_BASE ||
       (!window.location.hostname || ["127.0.0.1", "localhost"].includes(window.location.hostname)
         ? `http://${window.location.hostname || "127.0.0.1"}:8000`
         : window.location.origin);
+    const {
+      summarizeSubscriptions,
+      clearManageQueryParams,
+      createApiClient,
+      createSubscriptionUI,
+    } = window.BeevolveSubscriptionManager;
+    const { api } = createApiClient(API_BASE);
+    let managedEntries = new Map();
+    const { openSubscriptionDialog, renewSubscription, openManageDialog } =
+      createSubscriptionUI({ api, apiBase: API_BASE, onUpdated: loadPlansFromDatabase });
 
 
     async function loadPlansFromDatabase() {
@@ -320,12 +334,13 @@
         const data = await response.json();
         const userRecords = await Promise.all(["me", "history"].map(async path => {
           try {
-            const result = await fetch(`${API_BASE}/api/subscriptions/${path}`, {credentials: "include"});
-            return result.ok ? result.json() : {};
+            return await api(`/api/subscriptions/${path}`);
           } catch { return {}; }
         }));
         const entitlements = userRecords[0].subscriptions || [];
         const history = userRecords[1].history || [];
+        const { current: summarized } = summarizeSubscriptions(entitlements);
+        managedEntries = new Map(summarized.map(entry => [entry.item.product_id, entry]));
         const plansByName = new Map();
         (data.plans || []).filter(plan => plan.slug !== "beevolve-premium").forEach(plan => {
           const key = String(plan.name).toLowerCase();
@@ -359,6 +374,17 @@
           const button = card.querySelector(".buy-service");
           const priceEl = card.querySelector(".plan-price");
           if (!button || !priceEl) return;
+
+          // Reset prior rendered blocks when refreshing plans in place.
+          card.querySelectorAll(".catalog-summary").forEach(el => el.remove());
+          const oldActions = button.closest(".catalog-actions");
+          if (oldActions) {
+            oldActions.before(button);
+            oldActions.remove();
+          }
+          priceEl.hidden = false;
+          delete button.dataset.manage;
+          delete button.dataset.billing;
 
           const serviceName = String(button.dataset.service || "").trim();
           const productPlans = plansByName.get(serviceName.toLowerCase());
@@ -437,10 +463,22 @@
             button.dataset.manage = productId;
             button.textContent = "Manage Subscription";
             if (!ongoing) {
-              const renew = document.createElement("a");
-              renew.href = `dashboard.html?manage=${encodeURIComponent(productId)}&action=renew`;
+              const renew = document.createElement("button");
+              renew.type = "button";
               renew.textContent = "Renew Manually";
-              renew.className = "catalog-secondary";
+              renew.className = "catalog-secondary renew-service";
+              renew.onclick = async () => {
+                const entry = managedEntries.get(productId);
+                if (!entry) return;
+                renew.disabled = true;
+                try {
+                  await renewSubscription(entry.item, entry.expiry);
+                } catch (error) {
+                  openSubscriptionDialog("Renewal unavailable", error.message);
+                } finally {
+                  renew.disabled = false;
+                }
+              };
               actions.append(renew);
             }
           } else if (last?.order_status === "pending") {
@@ -457,6 +495,23 @@
           button.dataset.planId = oneTimePlan.plan_id;
           button.disabled = false;
         });
+
+        const queryParams = new URLSearchParams(location.search);
+        const requested = queryParams.get("manage");
+        const requestedAction = queryParams.get("action");
+        if (requested) {
+          clearManageQueryParams();
+          const entry = managedEntries.get(requested);
+          if (entry) {
+            if (requestedAction === "renew" && !entry.agreements.length) {
+              renewSubscription(entry.item, entry.expiry).catch(error =>
+                openSubscriptionDialog("Renewal unavailable", error.message)
+              );
+            } else {
+              openManageDialog(entry, requestedAction === "history" ? "history" : undefined);
+            }
+          }
+        }
       } catch (error) {
         cards.forEach(card => {
           const priceEl = card.querySelector(".plan-price");
@@ -473,7 +528,8 @@
       const button = event.target.closest(".buy-service");
       if (!button || !button.dataset.planId) return;
       if (button.dataset.manage) {
-        window.location.href = `dashboard.html?manage=${encodeURIComponent(button.dataset.manage)}`;
+        const entry = managedEntries.get(button.dataset.manage);
+        if (entry) openManageDialog(entry);
         return;
       }
       const params = new URLSearchParams({ plan_id: button.dataset.planId });
